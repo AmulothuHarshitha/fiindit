@@ -128,6 +128,82 @@ npm.cmd run build
 
 ---
 
+## Production Deployment (Vercel + Render + Managed PostgreSQL)
+
+FindIt AI includes pre-configured production files: [render.yaml](render.yaml), [frontend/vercel.json](frontend/vercel.json), [.python-version](.python-version), and [scripts/bootstrap_production.py](scripts/bootstrap_production.py). See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for architecture details.
+
+### 1. Managed PostgreSQL Setup & Migrations
+Provision a Managed PostgreSQL database (Render PostgreSQL, Neon, Supabase, or RDS) and copy its connection string:
+- `DATABASE_URL=postgresql+psycopg2://USER:PASSWORD@HOST:5432/DB_NAME` (`psycopg2-binary` is included in `backend/requirements-phase2.txt`).
+- Apply Alembic migrations before starting production traffic:
+```powershell
+.\.venv\Scripts\python.exe -m alembic -c backend\alembic.ini upgrade head
+```
+
+### 2. Backend Production Environment Variables (Render)
+Set these in Render Web Service environment settings (never commit `.env` files or real secrets):
+
+| Variable | Production Value |
+| :--- | :--- |
+| `APP_ENV` | `production` |
+| `DEBUG` | `false` |
+| `ENABLE_DOCS` | `false` |
+| `API_V1_PREFIX` | `/api/v1` |
+| `DATABASE_URL` | `postgresql+psycopg2://...` *(Managed PostgreSQL URI)* |
+| `JWT_SECRET_KEY` | Random secret >= 32 characters (`python -c "import secrets; print(secrets.token_urlsafe(48))"`) |
+| `CORS_ORIGINS` | `https://your-app.vercel.app` *(exact HTTPS origin, no trailing slash, no `*`)* |
+| `FRONTEND_BASE_URL` | `https://your-app.vercel.app` |
+| `VITE_PUBLIC_APP_URL` | `https://your-app.vercel.app` |
+| `TRUST_PROXY_HEADERS` | `true` *(behind Render's proxy)* |
+| `STORAGE_BACKEND` | `local` *(backed by mounted persistent disk)* |
+| `UPLOAD_DIR` | `/var/data/findit/uploads` |
+| `QR_DIR` | `/var/data/findit/qr_codes` |
+| `FINDIT_MODEL_CACHE_DIR` | `/var/data/findit/hf_cache` |
+| `AI_MODEL_LOADING` | `lazy` *(or `eager` after models are cached on persistent disk)* |
+| `AI_ALLOW_DOWNLOAD` | `true` *(first boot to populate cache, then optionally `false`)* |
+| `FINDIT_DEVICE` | `cpu` |
+
+### 3. Backend Deployment on Render (`render.yaml`)
+- **Minimum Instance Plan:** **Render Standard (2 GB RAM / 1 CPU)** — Free/Starter (`512 MB`) will run out of memory because loading `openai/clip-vit-base-patch32` + `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` alone requires ~`531.5 MB` working set (`593.9 MB` peak) before request/PyTorch activations.
+- **Persistent Disk:** Mount a disk at `/var/data/findit` (`10 GB` recommended) so user uploads, generated QR codes, and HuggingFace model cache (`~1.05 GB`) survive restarts/redeploys.
+- **Build Command:**
+  ```bash
+  python -m pip install --upgrade pip && python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-phase1.txt && python -m pip install -r backend/requirements-phase2.txt
+  ```
+- **Pre-Deploy Command:** `python -m alembic -c backend/alembic.ini upgrade head`
+- **Start Command (1 worker only):**
+  ```bash
+  cd backend && PYTHONPATH=..:. python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+  ```
+- **Health Check Path:** `/health` (verifies database connectivity and reports `models_available.clip` / `models_available.semantic` without silently falling back to mock scores).
+
+### 4. AI Model Cache Pre-Warming (Render Shell)
+To avoid downloading ~`1.05 GB` of HuggingFace weights on the first user request, run once inside the Render Shell after attaching `/var/data/findit`:
+```bash
+python scripts/download_models.py --cache-dir /var/data/findit/hf_cache --verify-offline
+```
+
+### 5. Initial Admin & Recovery Point Bootstrap (Production)
+A fresh database starts with `0` recovery points and no admin account. Initialize them safely without hardcoded passwords using environment variables or interactive prompt:
+```bash
+export FINDIT_ADMIN_EMAIL="admin@your-domain.com"
+export FINDIT_ADMIN_NAME="Campus Admin"
+# Will prompt securely if FINDIT_ADMIN_PASSWORD is not set:
+python scripts/bootstrap_production.py --recovery-points-json path/to/recovery_points.json
+```
+
+### 6. Frontend Deployment on Vercel (`frontend/vercel.json`)
+- Connect GitHub repository `https://github.com/AmulothuHarshitha/fiindit`.
+- Set **Root Directory** to `frontend`.
+- **Framework Preset:** Vite | **Build Command:** `npm run build` | **Output Directory:** `dist`.
+- [frontend/vercel.json](frontend/vercel.json) rewrites all client routes (`/(.*) -> /index.html`) so deep links and scanned QR URLs (`/recovery-points/:id`) load properly.
+- Set Vercel Environment Variables:
+  - `VITE_API_BASE_URL=https://your-render-backend.onrender.com`
+  - `VITE_API_V1_PREFIX=/api/v1`
+  - `VITE_PUBLIC_APP_URL=https://your-app.vercel.app`
+
+---
+
 ## Rahul & Priya End-to-End Demo Workflow
 
 1. **Rahul (Owner):** Register and sign in at `/register` or `/login`. Report a lost black laptop bag at `/report-lost`, upload an image, describe the red keychain, attach bus stops (`College -> College Bus Stop A -> Bus Stop B`), and enter a private verification answer.

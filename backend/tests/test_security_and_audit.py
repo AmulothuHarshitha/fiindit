@@ -443,3 +443,49 @@ def test_finder_and_owner_match_authorization_and_privacy_isolation(
         ).status_code
         == 403
     )
+
+
+def test_production_bootstrap_admin_and_recovery_points_require_strong_password(
+    db_session, test_settings
+) -> None:
+    from scripts.bootstrap_production import (
+        ensure_admin_user,
+        seed_production_recovery_points,
+    )
+
+    with pytest.raises(ValueError):
+        ensure_admin_user(
+            db_session,
+            email="admin@findit.example",
+            full_name="Initial Admin",
+            password="weak",
+        )
+
+    admin = ensure_admin_user(
+        db_session,
+        email="admin@findit.example",
+        full_name="Initial Admin",
+        password="StrongProdAdmin!2026",
+    )
+    assert admin.role == "admin"
+
+    test_settings.frontend_base_url = "https://findit.example.com"
+    test_settings.app_env = "production"
+    points = seed_production_recovery_points(
+        db_session,
+        test_settings,
+        [
+            {
+                "name": "Main Campus Desk",
+                "description": "Official helpdesk",
+                "location": "Admin Block Ground Floor",
+                "landmark": "Main Entrance",
+                "latitude": 16.2330,
+                "longitude": 80.5500,
+                "is_synthetic_demo": False,
+            }
+        ],
+    )
+    assert len(points) == 1
+    assert points[0].qr_code_path
+    assert (test_settings.qr_path / points[0].qr_code_path.split("/")[-1]).exists()

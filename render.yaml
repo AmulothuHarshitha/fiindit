@@ -1,0 +1,53 @@
+services:
+  - type: web
+    name: findit-ai-backend
+    runtime: python
+    plan: standard # Minimum 2 GB RAM required for CLIP ViT-B/32 + Multilingual MiniLM-L12-v2
+    healthCheckPath: /health
+    buildCommand: >-
+      python -m pip install --upgrade pip &&
+      python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-phase1.txt &&
+      python -m pip install -r backend/requirements-phase2.txt
+    preDeployCommand: python -m alembic -c backend/alembic.ini upgrade head
+    startCommand: cd backend && PYTHONPATH=..:. python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    disk:
+      name: findit-persistent-storage
+      mountPath: /var/data/findit
+      sizeGB: 10
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: ENABLE_DOCS
+        value: "false"
+      - key: API_V1_PREFIX
+        value: /api/v1
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      - key: STORAGE_BACKEND
+        value: local
+      - key: UPLOAD_DIR
+        value: /var/data/findit/uploads
+      - key: QR_DIR
+        value: /var/data/findit/qr_codes
+      - key: FINDIT_MODEL_CACHE_DIR
+        value: /var/data/findit/hf_cache
+      - key: MAX_UPLOAD_SIZE_MB
+        value: "5"
+      - key: AI_MODEL_LOADING
+        value: lazy
+      - key: AI_ALLOW_DOWNLOAD
+        value: "true"
+      - key: FINDIT_DEVICE
+        value: cpu
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: FRONTEND_BASE_URL
+        sync: false
+      - key: VITE_PUBLIC_APP_URL
+        sync: false

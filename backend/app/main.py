@@ -45,6 +45,10 @@ def create_app(ai_service_override: AIAgentService = None) -> FastAPI:
             from app import models as _models  # noqa: F401
 
             Base.metadata.create_all(bind=engine)
+        elif settings.database_url.lower().startswith("sqlite"):
+            logger.warning(
+                "Running in production with SQLite DATABASE_URL; configure managed PostgreSQL for multi-instance or cloud hosting."
+            )
 
         service = ai_service_override or AIAgentService(settings=settings)
         service.warmup_if_eager()
