@@ -1,0 +1,1054 @@
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { describe, expect, it, vi } from "vitest";
+import { ReportLostPage } from "../pages/ReportLostPage";
+import { ReportFoundPage } from "../pages/ReportFoundPage";
+import { MatchDetailsPage } from "../pages/MatchDetailsPage";
+import { ItemDetailsPage } from "../pages/ItemDetailsPage";
+import { RecoveryPointsPage } from "../pages/RecoveryPointsPage";
+import { RecoveryPointDetailPage } from "../pages/RecoveryPointDetailPage";
+import { AuthProvider } from "../context/AuthContext";
+import { itemService } from "../services/itemService";
+import { matchService } from "../services/matchService";
+import { recoveryPointService } from "../services/recoveryPointService";
+import {
+  buildRecoveryPointDestinationUrl,
+  resolvePublicAppOrigin,
+} from "../utils/qr";
+
+vi.mock("../services/authService", () => ({
+  authService: {
+    getHealth: vi.fn().mockResolvedValue(null),
+    getStoredToken: vi.fn().mockReturnValue(null),
+    me: vi.fn(),
+    login: vi.fn(),
+    register: vi.fn(),
+    logout: vi.fn(),
+  },
+}));
+
+vi.mock("../services/itemService", () => ({
+  itemService: {
+    createLost: vi.fn(),
+    createFound: vi.fn(),
+    getItem: vi.fn(),
+    fetchItemImageBlobUrl: vi.fn().mockRejectedValue(new Error("no image")),
+  },
+}));
+
+vi.mock("../services/matchService", () => ({
+  matchService: {
+    getMatchDetail: vi.fn(),
+  },
+}));
+
+vi.mock("../services/recoveryPointService", () => ({
+  recoveryPointService: {
+    list: vi.fn().mockResolvedValue([]),
+    getById: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    listHandoverContexts: vi.fn().mockResolvedValue([]),
+    getMatchHandover: vi.fn().mockRejectedValue(new Error("none")),
+    selectHandoverPoint: vi.fn(),
+    updateSchedule: vi.fn(),
+    confirmHandover: vi.fn(),
+    generateQr: vi.fn(),
+  },
+}));
+
+vi.mock("../services/journeyService", () => ({
+  journeyService: {
+    createJourney: vi.fn(),
+  },
+}));
+
+describe("Location-Aware Lost & Found Frontend Features", () => {
+  it("supports manual location entry and only requests GPS when clicked", async () => {
+    const user = userEvent.setup();
+    const getCurrentPosition = vi.fn((_ok, err) => err({ code: 1 }));
+    Object.defineProperty(navigator, "geolocation", {
+      value: { getCurrentPosition },
+      configurable: true,
+    });
+
+    vi.mocked(itemService.createLost).mockResolvedValueOnce({
+      id: 41,
+      owner_id: 1,
+      report_type: "lost",
+      item_name: "Black Laptop Bag",
+      category: "bag",
+      description: "Lost on campus bus",
+      identifying_features: {},
+      has_image: false,
+      has_private_verification: false,
+      location: "College Bus Stop A",
+      location_category: "Bus",
+      location_description: "Near front gate shelter",
+      reported_at: "2026-10-15T09:00:00Z",
+      status: "active",
+      created_at: "2026-10-15T09:00:00Z",
+      updated_at: "2026-10-15T09:00:00Z",
+    });
+
+    render(
+      <MemoryRouter>
+        <ReportLostPage />
+      </MemoryRouter>
+    );
+
+    // Must NEVER auto-request GPS permission on page mount
+    expect(getCurrentPosition).not.toHaveBeenCalled();
+
+    // User clicks "Use My Current Location" -> denied gracefully, no default coordinates assigned
+    await user.click(
+      screen.getByRole("button", { name: /Use My Current Location/i })
+    );
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByText(/GPS permission was denied or unavailable/i)
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Latitude/i)).toHaveValue(null);
+    expect(screen.getByLabelText(/Longitude/i)).toHaveValue(null);
+
+    await user.type(screen.getByLabelText(/Item name/i), "Black Laptop Bag");
+    await user.type(
+      screen.getByPlaceholderText(/Black laptop bag with a red keychain/i),
+      "Lost on campus bus"
+    );
+    await user.type(screen.getByLabelText(/Lost location name/i), "College Bus Stop A");
+    await user.selectOptions(screen.getByLabelText(/Location category/i), "Bus");
+    await user.type(
+      screen.getByLabelText(/Last-known location description/i),
+      "Near front gate shelter"
+    );
+
+    await user.click(screen.getByRole("button", { name: /Submit Lost Report/i }));
+
+    await waitFor(() => {
+      expect(itemService.createLost).toHaveBeenCalledWith(
+        expect.objectContaining({
+          location: "College Bus Stop A",
+          location_category: "Bus",
+          location_description: "Near front gate shelter",
+        })
+      );
+    });
+  });
+
+  it("submits found item location category, description, and coordinates", async () => {
+    const user = userEvent.setup();
+    vi.mocked(itemService.createFound).mockResolvedValueOnce({
+      id: 42,
+      owner_id: 2,
+      report_type: "found",
+      item_name: "Dark Backpack",
+      category: "bag",
+      description: "Found near railway platform",
+      identifying_features: {},
+      has_image: false,
+      has_private_verification: false,
+      location: "Platform 2",
+      location_category: "Railway Station",
+      location_description: "Left near ticket counter",
+      latitude: 17.4485,
+      longitude: 78.356,
+      reported_at: "2026-10-15T09:30:00Z",
+      status: "active",
+      created_at: "2026-10-15T09:30:00Z",
+      updated_at: "2026-10-15T09:30:00Z",
+    });
+
+    render(
+      <MemoryRouter>
+        <ReportFoundPage />
+      </MemoryRouter>
+    );
+
+    await user.type(screen.getByLabelText(/Item name/i), "Dark Backpack");
+    await user.type(
+      screen.getByPlaceholderText(/Found a dark-coloured backpack/i),
+      "Found near railway platform"
+    );
+    await user.type(screen.getByLabelText(/Found location name/i), "Platform 2");
+    await user.selectOptions(
+      screen.getByLabelText(/Location category/i),
+      "Railway Station"
+    );
+    await user.type(
+      screen.getByLabelText(/Additional location description/i),
+      "Left near ticket counter"
+    );
+    await user.type(screen.getByLabelText(/Latitude/i), "17.4485");
+    await user.type(screen.getByLabelText(/Longitude/i), "78.3560");
+    await user.click(screen.getByRole("button", { name: /Confirm Location/i }));
+
+    await user.click(screen.getByRole("button", { name: /Submit Found Report/i }));
+
+    await waitFor(() => {
+      expect(itemService.createFound).toHaveBeenCalledWith(
+        expect.objectContaining({
+          location: "Platform 2",
+          location_category: "Railway Station",
+          location_description: "Left near ticket counter",
+          latitude: 17.4485,
+          longitude: 78.356,
+        })
+      );
+    });
+  });
+
+  it("submits without location when cleared, stages GPS until confirmed, and searches address", async () => {
+    const user = userEvent.setup();
+    vi.mocked(itemService.createLost).mockClear();
+
+    // 1. Mock geolocation success -> staged in draft, NOT saved unless Confirmed
+    const getCurrentPosition = vi.fn((ok) =>
+      ok({ coords: { latitude: 12.9716, longitude: 77.5946, accuracy: 25 } })
+    );
+    Object.defineProperty(navigator, "geolocation", {
+      value: { getCurrentPosition },
+      configurable: true,
+    });
+
+    // 2. Mock free Nominatim address search
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [
+        {
+          place_id: 101,
+          display_name: "Central Library, University Campus",
+          lat: "12.9750",
+          lon: "77.5990",
+        },
+      ],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    vi.mocked(itemService.createLost).mockResolvedValue({
+      id: 99,
+      owner_id: 1,
+      report_type: "lost",
+      item_name: "Silver Keyring",
+      category: "keys",
+      description: "Lost silver keyring",
+      identifying_features: {},
+      has_image: false,
+      has_private_verification: false,
+      location: null,
+      location_category: null,
+      latitude: null,
+      longitude: null,
+      reported_at: "2026-10-15T09:00:00Z",
+      status: "active",
+      created_at: "2026-10-15T09:00:00Z",
+      updated_at: "2026-10-15T09:00:00Z",
+    });
+
+    render(
+      <MemoryRouter>
+        <ReportLostPage />
+      </MemoryRouter>
+    );
+
+    // Search address via Nominatim -> shows draft coordinates, pending confirmation
+    await user.type(
+      screen.getByLabelText(/Search location by address or place name/i),
+      "Central Library"
+    );
+    await user.click(screen.getByRole("button", { name: /Search Address/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Draft Coordinates \(Not Yet Saved\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Pending Confirmation/i)).toBeInTheDocument();
+    });
+
+    // Click "Use My Current Location" -> updates draft, still pending confirmation
+    await user.click(screen.getByRole("button", { name: /Use My Current Location/i }));
+    expect(screen.getByText(/Detected position on map/i)).toBeInTheDocument();
+    expect(screen.getByText(/Pending Confirmation/i)).toBeInTheDocument();
+
+    // Confirm location -> turns into Confirmed Coordinates
+    await user.click(screen.getByRole("button", { name: /Confirm Location/i }));
+    expect(screen.getByText(/Confirmed Coordinates:/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Location confirmed and ready to save with your report\./i)
+    ).toBeInTheDocument();
+
+    // Clear Location -> removes all coordinates and location fields cleanly
+    await user.click(screen.getByRole("button", { name: /Clear Location/i }));
+    expect(screen.getByLabelText(/Latitude/i)).toHaveValue(null);
+    expect(screen.getByLabelText(/Longitude/i)).toHaveValue(null);
+
+    await user.type(screen.getByLabelText(/Item name/i), "Silver Keyring");
+    await user.type(
+      screen.getByPlaceholderText(/Black laptop bag with a red keychain/i),
+      "Lost silver keyring"
+    );
+    await user.click(screen.getByRole("button", { name: /Submit Lost Report/i }));
+
+    await waitFor(() => {
+      expect(itemService.createLost).toHaveBeenCalledWith(
+        expect.objectContaining({
+          location: undefined,
+          latitude: undefined,
+          longitude: undefined,
+        })
+      );
+    });
+    vi.unstubAllGlobals();
+  });
+
+  it("never saves unconfirmed GPS coordinates when user submits without clicking Confirm Location", async () => {
+    const user = userEvent.setup();
+    vi.mocked(itemService.createFound).mockClear();
+    const getCurrentPosition = vi.fn((ok) =>
+      ok({ coords: { latitude: 12.9716, longitude: 77.5946, accuracy: 40 } })
+    );
+    Object.defineProperty(navigator, "geolocation", {
+      value: { getCurrentPosition },
+      configurable: true,
+    });
+    vi.mocked(itemService.createFound).mockResolvedValueOnce({
+      id: 100,
+      owner_id: 2,
+      report_type: "found",
+      item_name: "Blue Umbrella",
+      category: "other",
+      description: "Blue umbrella found",
+      identifying_features: {},
+      has_image: false,
+      has_private_verification: false,
+      location: null,
+      latitude: null,
+      longitude: null,
+      reported_at: "2026-10-15T09:00:00Z",
+      status: "active",
+      created_at: "2026-10-15T09:00:00Z",
+      updated_at: "2026-10-15T09:00:00Z",
+    });
+
+    render(
+      <MemoryRouter>
+        <ReportFoundPage />
+      </MemoryRouter>
+    );
+
+    await user.click(screen.getByRole("button", { name: /Use My Current Location/i }));
+    expect(screen.getByText(/Pending Confirmation/i)).toBeInTheDocument();
+
+    // Submit WITHOUT clicking Confirm Location -> GPS coords must NOT be saved
+    await user.type(screen.getByLabelText(/Item name/i), "Blue Umbrella");
+    await user.type(
+      screen.getByPlaceholderText(/Found a dark-coloured backpack/i),
+      "Blue umbrella found"
+    );
+    await user.click(screen.getByRole("button", { name: /Submit Found Report/i }));
+
+    await waitFor(() => {
+      expect(itemService.createFound).toHaveBeenCalledWith(
+        expect.objectContaining({
+          latitude: undefined,
+          longitude: undefined,
+        })
+      );
+    });
+  });
+
+  it("renders OpenStreetMap Leaflet container and distance on MatchDetailsPage", async () => {
+    vi.mocked(matchService.getMatchDetail).mockResolvedValueOnce({
+      match_id: 88,
+      lost_item_id: 10,
+      found_item_id: 20,
+      overall_score: 0.85,
+      evidence_coverage: 1.0,
+      signals: {
+        image: 0.89,
+        semantic: 0.78,
+        attributes: 0.9,
+        journey: 0.85,
+        location_time: 0.88,
+      },
+      missing_signals: [],
+      conflicting_attributes: [],
+      candidate_tier: "strong_candidate",
+      explanation: "Strong alignment across visual and transit location signals.",
+      location_context: {
+        lost_location: {
+          location_name: "College Bus Stop A",
+          location_category: "Bus",
+          location_description: "Near main gate",
+          approximate_latitude: 17.4401,
+          approximate_longitude: 78.3489,
+          event_time: "2026-10-15T09:00:00Z",
+          is_approximate: false,
+        },
+        found_location: {
+          location_name: "Bus Stop B",
+          location_category: "Bus",
+          location_description: null,
+          approximate_latitude: 17.449,
+          approximate_longitude: 78.356,
+          event_time: "2026-10-15T09:30:00Z",
+          is_approximate: true,
+        },
+        distance_km: 1.2,
+        time_delta_hours: 0.5,
+        location_relation: "nearby_area_and_route_connected",
+        time_relation: "immediate_time_window",
+        evaluation_note: "1.2 km apart, 0.5h delta.",
+      },
+      status: "suggested",
+      created_at: "2026-10-15T09:35:00Z",
+    });
+    vi.mocked(itemService.getItem).mockResolvedValueOnce({
+      id: 10,
+      owner_id: 1,
+      report_type: "lost",
+      item_name: "Black Laptop Bag",
+      category: "bag",
+      description: "Black laptop bag",
+      identifying_features: {},
+      has_image: false,
+      has_private_verification: false,
+      location: "College Bus Stop A",
+      location_category: "Bus",
+      reported_at: "2026-10-15T09:00:00Z",
+      status: "active",
+      created_at: "2026-10-15T09:00:00Z",
+      updated_at: "2026-10-15T09:00:00Z",
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/matches/88"]}>
+        <Routes>
+          <Route path="/matches/:matchId" element={<MatchDetailsPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("location-map-container")).toBeInTheDocument();
+      expect(screen.getByText(/Approx\. 1\.2 km apart/i)).toBeInTheDocument();
+      expect(screen.getByText(/1\.2 km apart, 0\.5h delta\./i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Bus Stop B/i).length).toBeGreaterThanOrEqual(1);
+      expect(
+        screen.getByText(/exact finder notes and personal addresses are never exposed/i)
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("renders ItemDetailsPage location fields and honest missing-coordinates state", async () => {
+    vi.mocked(itemService.getItem).mockResolvedValueOnce({
+      id: 55,
+      owner_id: 1,
+      report_type: "lost",
+      item_name: "Silver Watch",
+      category: "accessories",
+      description: "Lost near campus library.",
+      identifying_features: {},
+      has_image: false,
+      has_private_verification: false,
+      location: "Central Library",
+      location_category: "College",
+      location_description: "Second floor reading room",
+      latitude: null,
+      longitude: null,
+      reported_at: "2026-10-15T11:00:00Z",
+      status: "active",
+      created_at: "2026-10-15T11:00:00Z",
+      updated_at: "2026-10-15T11:00:00Z",
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/items/55"]}>
+        <Routes>
+          <Route path="/items/:itemId" element={<ItemDetailsPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Central Library/i)).toBeInTheDocument();
+      expect(screen.getByText("College")).toBeInTheDocument();
+      expect(screen.getByText(/Second floor reading room/i)).toBeInTheDocument();
+      expect(screen.getByText(/Map Coordinates Not Provided/i)).toBeInTheDocument();
+    });
+  });
+
+  it("supports approximate coordinate privacy rounding and renders RecoveryPointsPage Leaflet map", async () => {
+    const user = userEvent.setup();
+    vi.mocked(recoveryPointService.list).mockResolvedValueOnce([
+      {
+        id: 1,
+        name: "Campus Security Desk (DEMO DATA)",
+        description: "Synthetic demo handover booth",
+        location: "Main Gate Security Office",
+        latitude: 17.4401,
+        longitude: 78.3489,
+        qr_code_path: "qr_codes/recovery_point_1.png",
+        is_active: true,
+        is_synthetic_demo: true,
+        created_at: "2026-10-15T09:00:00Z",
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <ReportFoundPage />
+      </MemoryRouter>
+    );
+
+    await user.type(screen.getByLabelText(/Latitude/i), "17.44856");
+    await user.type(screen.getByLabelText(/Longitude/i), "78.35609");
+    await user.click(
+      screen.getByLabelText(/Use approximate coordinates only/i)
+    );
+    expect(screen.getByLabelText(/Latitude/i)).toHaveValue(17.45);
+    expect(screen.getByLabelText(/Longitude/i)).toHaveValue(78.36);
+
+    cleanup();
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <RecoveryPointsPage />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Recovery Points Map/i)).toBeInTheDocument();
+      expect(screen.getByTestId("location-map-container")).toBeInTheDocument();
+      expect(
+        screen.getAllByText(/Campus Security Desk \(DEMO DATA\)/i).length
+      ).toBeGreaterThanOrEqual(1);
+      expect(
+        screen.getByRole("link", { name: /Open Destination Page/i })
+      ).toHaveAttribute("href", "/recovery-points/1");
+      expect(
+        screen.getByRole("button", { name: /Download QR/i })
+      ).toBeInTheDocument();
+    });
+
+    // Updating QR destination base URL to local network IP updates the rendered destination
+    const baseInput = screen.getByLabelText(/QR destination base URL/i);
+    await user.clear(baseInput);
+    await user.type(baseInput, "http://192.168.1.42:5173");
+    expect(
+      screen.getByText("http://192.168.1.42:5173/recovery-points/1")
+    ).toBeInTheDocument();
+
+    cleanup();
+    vi.mocked(recoveryPointService.getById).mockResolvedValueOnce({
+      id: 1,
+      name: "Campus Security Desk (DEMO DATA)",
+      description: "Synthetic demo handover booth",
+      location: "Main Gate Security Office",
+      latitude: 17.4401,
+      longitude: 78.3489,
+      qr_code_path: "qr_codes/recovery_point_1.png",
+      is_active: true,
+      is_synthetic_demo: true,
+      created_at: "2026-10-15T09:00:00Z",
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/recovery-points/1"]}>
+        <Routes>
+          <Route path="/recovery-points/:pointId" element={<RecoveryPointDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Public Recovery Desk Information/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/does not automatically verify item ownership/i)
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("distinguishes lost location, found location, and selected handover point without substituting demo locations", async () => {
+    const user = userEvent.setup();
+    vi.mocked(recoveryPointService.list).mockResolvedValueOnce([
+      {
+        id: 1,
+        name: "Vignan Campus Security Gate (DEMO DATA)",
+        description: "Demo desk at main gate",
+        location: "Vignan University Main Gate, Vadlamudi",
+        latitude: 16.2334,
+        longitude: 80.5509,
+        qr_code_path: "qr_codes/recovery_point_1.png",
+        is_active: true,
+        is_synthetic_demo: true,
+        created_at: "2026-12-27T09:00:00Z",
+      },
+      {
+        id: 2,
+        name: "Guntur NTR Bus Stand Helpdesk (DEMO DATA)",
+        description: "Demo transit desk",
+        location: "NTR Bus Station (RTC Bus Stand) Enquiry Counter, Guntur",
+        latitude: 16.2956,
+        longitude: 80.4561,
+        qr_code_path: "qr_codes/recovery_point_2.png",
+        is_active: true,
+        is_synthetic_demo: true,
+        created_at: "2026-12-27T09:00:00Z",
+      },
+    ]);
+
+    vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValueOnce([
+      {
+        match_id: 20,
+        lost_item_id: 12,
+        lost_item_name: "Black Bag",
+        found_item_id: 13,
+        found_item_name: "Black Bag",
+        match_status: "under_review",
+        overall_score: 0.7533,
+        user_role: "owner",
+        lost_location: {
+          location_name: "Vignan University, Vadlamudi",
+          location_category: "College",
+          approximate_latitude: 16.2334,
+          approximate_longitude: 80.5509,
+          is_approximate: false,
+        },
+        found_location: {
+          location_name: "Vijayawada Bus Stand",
+          location_category: "Bus",
+          approximate_latitude: 16.509,
+          approximate_longitude: 80.616,
+          is_approximate: true,
+        },
+        selected_recovery_point: null,
+        proposed_by_role: null,
+        owner_agreed: false,
+        finder_agreed: false,
+        mutually_agreed: false,
+      },
+    ]);
+
+    vi.mocked(recoveryPointService.selectHandoverPoint).mockResolvedValueOnce({
+      match_id: 20,
+      lost_item_id: 12,
+      lost_item_name: "Black Bag",
+      found_item_id: 13,
+      found_item_name: "Black Bag",
+      match_status: "verified",
+      overall_score: 0.7533,
+      user_role: "owner",
+      lost_location: {
+        location_name: "Vignan University, Vadlamudi",
+        location_category: "College",
+        approximate_latitude: 16.2334,
+        approximate_longitude: 80.5509,
+        is_approximate: false,
+      },
+      found_location: {
+        location_name: "Vijayawada Bus Stand",
+        location_category: "Bus",
+        approximate_latitude: 16.509,
+        approximate_longitude: 80.616,
+        is_approximate: true,
+      },
+      selected_recovery_point: {
+        id: 2,
+        name: "Guntur NTR Bus Stand Helpdesk (DEMO DATA)",
+        description: "Demo transit desk",
+        location: "NTR Bus Station (RTC Bus Stand) Enquiry Counter, Guntur",
+        latitude: 16.2956,
+        longitude: 80.4561,
+        qr_code_path: "qr_codes/recovery_point_2.png",
+        is_active: true,
+        is_synthetic_demo: true,
+        created_at: "2026-12-27T09:00:00Z",
+      },
+      proposed_by_role: "owner",
+      owner_agreed: true,
+      finder_agreed: false,
+      mutually_agreed: false,
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/recovery-points?matchId=20"]}>
+        <AuthProvider>
+          <RecoveryPointsPage />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Match Handover & Location Comparison/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Vignan University, Vadlamudi/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Vijayawada Bus Stand/i).length).toBeGreaterThan(0);
+      expect(screen.getByText(/No handover point selected yet/i)).toBeInTheDocument();
+    });
+
+    await user.selectOptions(
+      screen.getByLabelText(/Choose Safe Handover Point for Match #20/i),
+      "2"
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Propose \/ Select Handover Point/i })
+    );
+
+    await waitFor(() => {
+      expect(recoveryPointService.selectHandoverPoint).toHaveBeenCalledWith(20, 2);
+      expect(
+        screen.getByText(/Proposed by you — awaiting counterparty confirmation/i)
+      ).toBeInTheDocument();
+      expect(screen.getAllByText(/16\.2956, 80\.4561/).length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it("enforces HTTPS VITE_PUBLIC_APP_URL in production QR URLs and supports local dev URLs", () => {
+    // Local dev supports localhost, LAN IP, or configured URL
+    const devOrigin = resolvePublicAppOrigin({
+      envPublicUrl: "",
+      windowOrigin: "http://localhost:5173",
+      isProd: false,
+    });
+    expect(devOrigin.origin).toBe("http://localhost:5173");
+    expect(
+      buildRecoveryPointDestinationUrl(2, "http://192.168.1.42:5173", { isProd: false }).url
+    ).toBe("http://192.168.1.42:5173/recovery-points/2");
+
+    // Production uses VITE_PUBLIC_APP_URL HTTPS domain
+    const prodOrigin = resolvePublicAppOrigin({
+      envPublicUrl: "https://findit.example.com/",
+      windowOrigin: "http://localhost:5173",
+      isProd: true,
+    });
+    expect(prodOrigin.origin).toBe("https://findit.example.com");
+    expect(prodOrigin.error).toBeNull();
+    expect(
+      buildRecoveryPointDestinationUrl(3, prodOrigin.origin!, { isProd: true }).url
+    ).toBe("https://findit.example.com/recovery-points/3");
+
+    // Production rejects missing/localhost/LAN/http QR origins
+    const missingProd = resolvePublicAppOrigin({
+      envPublicUrl: "",
+      windowOrigin: "http://localhost:5173",
+      isProd: true,
+    });
+    expect(missingProd.origin).toBeNull();
+    expect(missingProd.error).toMatch(/VITE_PUBLIC_APP_URL/i);
+
+    for (const forbidden of [
+      "http://localhost:5173",
+      "https://localhost:5173",
+      "http://127.0.0.1:5173",
+      "http://192.168.1.42:5173",
+      "https://10.0.0.5:5173",
+      "http://findit.example.com",
+    ]) {
+      const checked = buildRecoveryPointDestinationUrl(3, forbidden, { isProd: true });
+      expect(checked.url).toBeNull();
+      expect(checked.error).toBeTruthy();
+    }
+  });
+
+  it("shows Item Owner & Finder responsibilities, requires auth for handover details, and supports explicit confirmation", async () => {
+    const user = userEvent.setup();
+
+    // Unauthenticated QR scan displays PUBLIC desk details only and prompts Sign In
+    vi.mocked(recoveryPointService.getById).mockResolvedValueOnce({
+      id: 2,
+      name: "Guntur NTR Bus Stand Helpdesk (DEMO DATA)",
+      description: "Public transit helpdesk",
+      location: "NTR Bus Station Counter, Guntur",
+      latitude: 16.2956,
+      longitude: 80.4561,
+      qr_code_path: "qr_codes/recovery_point_2.png",
+      is_active: true,
+      is_synthetic_demo: true,
+      created_at: "2026-12-27T09:00:00Z",
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/recovery-points/2"]}>
+        <Routes>
+          <Route path="/recovery-points/:pointId" element={<RecoveryPointDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Public Recovery Desk Information/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/restricted to authenticated match participants/i)
+      ).toBeInTheDocument();
+    });
+    expect(recoveryPointService.listHandoverContexts).not.toHaveBeenCalled();
+
+    cleanup();
+
+    // Authenticated match owner views MatchDetailsPage with participant roles & explicitly confirms receipt
+    vi.mocked(matchService.getMatchDetail).mockResolvedValueOnce({
+      match_id: 20,
+      lost_item_id: 12,
+      found_item_id: 13,
+      overall_score: 0.7533,
+      evidence_coverage: 0.85,
+      signals: {
+        image: 0.85,
+        semantic: 0.73,
+        attributes: 1.0,
+        journey: null,
+        location_time: 0.35,
+      },
+      missing_signals: ["journey"],
+      conflicting_attributes: [],
+      candidate_tier: "strong_candidate",
+      explanation: "Bag match.",
+      status: "verified",
+      created_at: "2026-12-27T09:00:00Z",
+    });
+    vi.mocked(itemService.getItem).mockResolvedValueOnce({
+      id: 12,
+      owner_id: 1,
+      report_type: "lost",
+      item_name: "Black Laptop Bag",
+      description: "Lost at Vignan",
+      identifying_features: {},
+      has_image: false,
+      has_private_verification: false,
+      reported_at: "2026-12-27T08:50:00Z",
+      status: "active",
+      created_at: "2026-12-27T08:50:00Z",
+      updated_at: "2026-12-27T08:50:00Z",
+    });
+
+    const baseCtx = {
+      match_id: 20,
+      lost_item_id: 12,
+      lost_item_name: "Black Laptop Bag",
+      found_item_id: 13,
+      found_item_name: "Found Black Bag",
+      match_status: "verified",
+      overall_score: 0.7533,
+      user_role: "owner",
+      lost_location: {
+        location_name: "Vignan University, Vadlamudi",
+        is_approximate: false,
+      },
+      found_location: {
+        location_name: "Vijayawada Bus Stand",
+        is_approximate: true,
+      },
+      selected_recovery_point: {
+        id: 2,
+        name: "Guntur NTR Bus Stand Helpdesk (DEMO DATA)",
+        location: "NTR Bus Station Counter, Guntur",
+        latitude: 16.2956,
+        longitude: 80.4561,
+        is_active: true,
+        is_synthetic_demo: true,
+        created_at: "2026-12-27T09:00:00Z",
+      },
+      proposed_by_role: "owner",
+      owner_agreed: true,
+      finder_agreed: true,
+      mutually_agreed: true,
+      handover_status: "ready_for_handover",
+      owner_participant: {
+        role: "owner",
+        role_label: "Item Owner",
+        display_name: "Arjun Owner",
+        responsibility: "Receives the item at the agreed handover location",
+        point_agreed: true,
+        handover_confirmed: false,
+      },
+      finder_participant: {
+        role: "finder",
+        role_label: "Finder",
+        display_name: "Kavya Finder",
+        responsibility: "Brings the found item to the agreed handover location",
+        point_agreed: true,
+        handover_confirmed: true,
+        handover_confirmed_at: "2026-12-27T11:00:00Z",
+      },
+      owner_handover_confirmed: false,
+      finder_handover_confirmed: true,
+      handover_completed: false,
+    };
+    vi.mocked(recoveryPointService.getMatchHandover).mockResolvedValueOnce(baseCtx);
+    vi.mocked(recoveryPointService.confirmHandover).mockResolvedValueOnce({
+      ...baseCtx,
+      handover_status: "completed",
+      owner_handover_confirmed: true,
+      handover_completed: true,
+      owner_participant: {
+        ...baseCtx.owner_participant,
+        handover_confirmed: true,
+        handover_confirmed_at: "2026-12-27T11:10:00Z",
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/matches/20"]}>
+        <Routes>
+          <Route path="/matches/:matchId" element={<MatchDetailsPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText("Arjun Owner").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText("Kavya Finder").length).toBeGreaterThanOrEqual(1);
+      expect(
+        screen.getByText(/Brings the found item to the agreed handover location/i)
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/Receives the item at the agreed handover location/i)
+      ).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: /Confirm Item Received/i }));
+
+    await waitFor(() => {
+      expect(recoveryPointService.confirmHandover).toHaveBeenCalledWith(20);
+      expect(
+        screen.getByText(/Handover Completed & Explicitly Confirmed by Both Parties/i)
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("allows Finder to view Owner-proposed recovery point with landmark/coordinates and confirm directly without proposing a different location", async () => {
+    const user = userEvent.setup();
+    vi.mocked(recoveryPointService.list).mockResolvedValueOnce([
+      {
+        id: 1,
+        name: "Other Campus Desk (DEMO DATA)",
+        location: "South Block Lobby",
+        landmark: "Opposite Canteen",
+        latitude: 16.2301,
+        longitude: 80.5488,
+        is_active: true,
+        is_synthetic_demo: true,
+        created_at: "2026-12-27T09:00:00Z",
+      },
+      {
+        id: 2,
+        name: "Vignan Main Gate Security Desk (DEMO DATA)",
+        location: "Vignan University Main Gate, Vadlamudi",
+        landmark: "Beside Security Cabin",
+        latitude: 16.2334,
+        longitude: 80.5509,
+        is_active: true,
+        is_synthetic_demo: true,
+        created_at: "2026-12-27T09:00:00Z",
+      },
+    ]);
+
+    const proposedByOwnerCtx = {
+      match_id: 35,
+      lost_item_id: 101,
+      lost_item_name: "Black Laptop Bag",
+      found_item_id: 102,
+      found_item_name: "Dark Backpack",
+      match_status: "suggested",
+      overall_score: 0.85,
+      user_role: "finder",
+      lost_location: {
+        location_name: "Vignan Gate",
+        approximate_latitude: 16.233,
+        approximate_longitude: 80.551,
+        is_approximate: true,
+      },
+      found_location: {
+        location_name: "Vijayawada Bus Stand",
+        approximate_latitude: 16.5089,
+        approximate_longitude: 80.6156,
+        is_approximate: false,
+      },
+      selected_recovery_point: {
+        id: 2,
+        name: "Vignan Main Gate Security Desk (DEMO DATA)",
+        location: "Vignan University Main Gate, Vadlamudi",
+        landmark: "Beside Security Cabin",
+        latitude: 16.2334,
+        longitude: 80.5509,
+        is_active: true,
+        is_synthetic_demo: true,
+        created_at: "2026-12-27T09:00:00Z",
+      },
+      google_maps_url: "https://www.google.com/maps/dir/?api=1&destination=16.2334,80.5509",
+      proposed_by_role: "owner",
+      owner_agreed: true,
+      finder_agreed: false,
+      mutually_agreed: false,
+      handover_status: "proposed",
+      owner_participant: {
+        role: "owner",
+        role_label: "Item Owner",
+        display_name: "Rahul Owner",
+        responsibility: "Receives the item at the agreed handover location",
+        point_agreed: true,
+        handover_confirmed: false,
+      },
+      finder_participant: {
+        role: "finder",
+        role_label: "Finder",
+        display_name: "Priya Finder",
+        responsibility: "Brings the found item to the agreed handover location",
+        point_agreed: false,
+        handover_confirmed: false,
+      },
+      owner_handover_confirmed: false,
+      finder_handover_confirmed: false,
+      handover_completed: false,
+      qr_scan_notice: "Public desk info only.",
+    };
+
+    vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValueOnce([
+      proposedByOwnerCtx,
+    ]);
+    vi.mocked(recoveryPointService.selectHandoverPoint).mockResolvedValueOnce({
+      ...proposedByOwnerCtx,
+      finder_agreed: true,
+      mutually_agreed: true,
+      handover_status: "ready_for_handover",
+      finder_participant: {
+        ...proposedByOwnerCtx.finder_participant,
+        point_agreed: true,
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/recovery-points"]}>
+        <AuthProvider>
+          <RecoveryPointsPage />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getAllByText(/Vignan Main Gate Security Desk \(DEMO DATA\)/i).length
+      ).toBeGreaterThanOrEqual(1);
+      expect(
+        screen.getAllByText(/Vignan University Main Gate, Vadlamudi/i).length
+      ).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/Beside Security Cabin/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/16\.2334, 80\.5509/).length).toBeGreaterThanOrEqual(2);
+      expect(
+        screen.getAllByText(/Selected Recovery Point: Vignan Main Gate Security Desk/i).length
+      ).toBeGreaterThanOrEqual(1);
+    });
+
+    const confirmBtn = screen.getByRole("button", {
+      name: /Confirm Mutual Handover Point/i,
+    });
+    await user.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(recoveryPointService.selectHandoverPoint).toHaveBeenCalledWith(35, 2);
+      expect(screen.getAllByText(/Handover Location Confirmed/i).length).toBeGreaterThanOrEqual(
+        1
+      );
+    });
+  });
+});

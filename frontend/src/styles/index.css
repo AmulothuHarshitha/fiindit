@@ -1,0 +1,103 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #f4f3fb;
+    color: #141236;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#6D28D9] via-[#5B4DF6] to-[#4338CA] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_8px_18px_-6px_rgba(91,77,246,0.55)] transition hover:brightness-110 focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/40 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-navy {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-[#171645] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#232161] focus:outline-none focus:ring-2 focus:ring-[#171645]/40 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-[#DDD8F3] bg-white px-4 py-2.5 text-sm font-semibold text-[#2E2A5E] shadow-sm transition hover:border-[#7C3AED]/40 hover:bg-[#F7F5FF] focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/25 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-500/40 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .input-field {
+    @apply w-full rounded-xl border border-[#DDD8F3] bg-white px-3.5 py-2.5 text-sm text-[#141236] placeholder-slate-400 transition focus:border-[#6D28D9] focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/20;
+  }
+  .card {
+    @apply rounded-2xl border border-[#E7E3F8] bg-white p-6 shadow-[0_10px_30px_-14px_rgba(39,30,104,0.14)];
+  }
+  .auth-glass-card {
+    @apply relative overflow-hidden rounded-3xl border border-white/15 bg-[#0A0B1B]/75 p-6 shadow-[0_24px_70px_-15px_rgba(91,77,246,0.45)] backdrop-blur-xl sm:p-8;
+  }
+  .auth-input {
+    @apply w-full rounded-xl border border-white/15 bg-white/[0.06] px-4 py-3 text-sm text-white placeholder-slate-400/80 transition duration-200 hover:border-white/25 focus:border-[#8B5CF6] focus:bg-white/[0.09] focus:outline-none focus:ring-2 focus:ring-[#6366F1]/35;
+  }
+  .auth-btn-gradient {
+    @apply inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#8B5CF6] via-[#6366F1] to-[#2563EB] px-5 py-3 text-sm font-bold text-white shadow-[0_12px_28px_-8px_rgba(99,102,241,0.65)] transition duration-200 hover:-translate-y-0.5 hover:brightness-110 hover:shadow-[0_16px_34px_-6px_rgba(139,92,246,0.75)] focus:outline-none focus:ring-2 focus:ring-[#8B5CF6]/50 active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0;
+  }
+}
+
+@keyframes authFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-auth-enter {
+  animation: authFadeUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes floatDriftSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-3deg);
+  }
+  50% {
+    transform: translate3d(6px, -16px, 0) rotate(2.5deg);
+  }
+}
+
+@keyframes floatDriftMedium {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(2.5deg);
+  }
+  50% {
+    transform: translate3d(-8px, -12px, 0) rotate(-2.5deg);
+  }
+}
+
+@keyframes floatDriftReverse {
+  0%, 100% {
+    transform: translate3d(0, -10px, 0) rotate(-2deg);
+  }
+  50% {
+    transform: translate3d(7px, 10px, 0) rotate(3deg);
+  }
+}
+
+.animate-float-slow {
+  animation: floatDriftSlow 8.5s ease-in-out infinite;
+}
+
+.animate-float-medium {
+  animation: floatDriftMedium 7s ease-in-out infinite;
+}
+
+.animate-float-reverse {
+  animation: floatDriftReverse 9.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow,
+  .animate-float-medium,
+  .animate-float-reverse {
+    animation: none;
+  }
+}

@@ -1,0 +1,107 @@
+{
+  "_meta": {
+    "notice": "Synthetic demonstration lost-item reports for FindIt AI Phase 1.",
+    "is_synthetic_demo": true
+  },
+  "lost_reports": [
+    {
+      "report_id": "LOST_DEMO_001",
+      "report_type": "lost",
+      "reporter_name": "Rahul (Synthetic Demo)",
+      "reporter_contact_id": "demo_owner_rahul",
+      "item_category": "bag",
+      "description": "I lost my black laptop bag on the college bus. It has a red keychain.",
+      "image_path": "data/sample_demo_items/rahul_black_laptop_bag_red_keychain.jpg",
+      "attributes": {
+        "category": "bag",
+        "item_type": "laptop backpack",
+        "colour": "black",
+        "brand": null,
+        "pattern": "solid",
+        "visible_logos": ["silver logo"],
+        "straps": "padded dual shoulder straps",
+        "accessories": ["red keychain"],
+        "distinctive_marks": ["side water-bottle pocket"]
+      },
+      "location": "College Bus Stop A",
+      "latitude": 17.4401,
+      "longitude": 78.3489,
+      "reported_at": "2026-10-15T09:00:00+05:30",
+      "journey_details": [
+        {
+          "location": "College",
+          "timestamp": "2026-10-15T08:30:00+05:30",
+          "transport_mode": "bus",
+          "possession_confirmed": true,
+          "notes": "Boarded morning bus with laptop bag."
+        },
+        {
+          "location": "College Bus Stop A",
+          "timestamp": "2026-10-15T09:00:00+05:30",
+          "transport_mode": "bus",
+          "possession_confirmed": null,
+          "notes": "Crowded stop; bag was still on overhead/lap area around here."
+        },
+        {
+          "location": "Bus Stop B",
+          "timestamp": "2026-10-15T09:30:00+05:30",
+          "transport_mode": "bus",
+          "possession_confirmed": null,
+          "notes": "Intermediate bus stop."
+        },
+        {
+          "location": "Railway Station",
+          "timestamp": "2026-10-15T10:00:00+05:30",
+          "transport_mode": "bus",
+          "possession_confirmed": false,
+          "notes": "Discovered laptop bag missing upon reaching Railway Station."
+        }
+      ],
+      "private_features": [
+        {
+          "feature_id": "pf_red_keychain",
+          "question": "What distinctive accessory is attached to your bag's front zipper?",
+          "answer": "Red keychain",
+          "hint": "front zipper accessory"
+        },
+        {
+          "feature_id": "pf_zipper_scratch",
+          "question": "What subtle mark or wear is visible near the left zipper?",
+          "answer": "Small scratch near left zipper",
+          "hint": "zipper wear mark"
+        }
+      ],
+      "language": "English",
+      "is_synthetic_demo": true
+    },
+    {
+      "report_id": "LOST_DEMO_002_TE",
+      "report_type": "lost",
+      "reporter_name": "Kiran (Synthetic Demo)",
+      "reporter_contact_id": "demo_owner_kiran",
+      "item_category": "bag",
+      "description": "Naa black laptop bag college bus lo poyindi. Daaniki red keychain undi.",
+      "image_path": null,
+      "attributes": {
+        "category": "bag",
+        "item_type": "laptop bag",
+        "colour": "black",
+        "accessories": ["red keychain"]
+      },
+      "location": "College Bus Stop A",
+      "latitude": 17.4401,
+      "longitude": 78.3489,
+      "reported_at": "2026-10-15T09:15:00+05:30",
+      "journey_details": [],
+      "private_features": [
+        {
+          "feature_id": "pf_keychain_te",
+          "question": "What keychain is attached to the bag?",
+          "answer": "Red keychain"
+        }
+      ],
+      "language": "Telugu",
+      "is_synthetic_demo": true
+    }
+  ]
+}

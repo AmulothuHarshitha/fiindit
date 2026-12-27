@@ -1,0 +1,46 @@
+{
+  "_meta": {
+    "notice": "Fictional demonstration transport routes for FindIt AI Phase 1 only. Not live transit or GPS data.",
+    "is_synthetic_demo": true
+  },
+  "routes": [
+    {
+      "route_id": "ROUTE_DEMO_BUS_101",
+      "route_name": "Campus Express Route 101 (Synthetic Demo)",
+      "transport_mode": "bus",
+      "stops": [
+        "College",
+        "College Bus Stop A",
+        "Bus Stop B",
+        "City Bus Depot",
+        "Railway Station"
+      ],
+      "adjacent_locations": {
+        "College": ["College Bus Stop A", "College Campus"],
+        "College Bus Stop A": ["College", "Bus Stop B"],
+        "Bus Stop B": ["College Bus Stop A", "City Bus Depot"],
+        "City Bus Depot": ["Bus Stop B", "Railway Station"],
+        "Railway Station": ["City Bus Depot"]
+      },
+      "is_synthetic_demo": true
+    },
+    {
+      "route_id": "ROUTE_DEMO_SHUTTLE_202",
+      "route_name": "North Loop Shuttle 202 (Synthetic Demo)",
+      "transport_mode": "bus",
+      "stops": [
+        "North Gate",
+        "Central Library",
+        "Tech Park",
+        "Metro Station"
+      ],
+      "adjacent_locations": {
+        "North Gate": ["Central Library"],
+        "Central Library": ["North Gate", "Tech Park"],
+        "Tech Park": ["Central Library", "Metro Station"],
+        "Metro Station": ["Tech Park"]
+      },
+      "is_synthetic_demo": true
+    }
+  ]
+}

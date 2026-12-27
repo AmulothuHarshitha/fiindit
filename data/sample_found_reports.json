@@ -1,0 +1,151 @@
+{
+  "_meta": {
+    "notice": "Synthetic demonstration found-item reports (positive & negative cases) for FindIt AI Phase 1.",
+    "is_synthetic_demo": true
+  },
+  "found_reports": [
+    {
+      "report_id": "FOUND_DEMO_001",
+      "report_type": "found",
+      "reporter_name": "Priya (Synthetic Demo)",
+      "reporter_contact_id": "demo_finder_priya",
+      "item_category": "bag",
+      "description": "Found a dark-coloured backpack near the bus stop.",
+      "image_path": "data/sample_demo_items/priya_found_dark_backpack_angle2.jpg",
+      "attributes": {
+        "category": "bag",
+        "item_type": "dark backpack",
+        "colour": "dark",
+        "brand": null,
+        "pattern": "solid",
+        "visible_logos": [],
+        "straps": "padded dual shoulder straps",
+        "accessories": [],
+        "distinctive_marks": []
+      },
+      "location": "Bus Stop B",
+      "latitude": 17.4485,
+      "longitude": 78.3560,
+      "reported_at": "2026-10-15T09:30:00+05:30",
+      "journey_details": [],
+      "private_features": [],
+      "language": "English",
+      "is_synthetic_demo": true
+    },
+    {
+      "report_id": "FOUND_DEMO_NEG_CONFLICT",
+      "report_type": "found",
+      "reporter_name": "Arjun (Synthetic Demo)",
+      "reporter_contact_id": "demo_finder_arjun",
+      "item_category": "bag",
+      "description": "Found a black canvas backpack with a blue keychain and large white sports logo near Tech Park.",
+      "image_path": null,
+      "attributes": {
+        "category": "bag",
+        "item_type": "backpack",
+        "colour": "black",
+        "brand": "Nike",
+        "pattern": "solid",
+        "visible_logos": ["white sports logo"],
+        "straps": "standard straps",
+        "accessories": ["blue keychain"],
+        "distinctive_marks": ["no side pocket"]
+      },
+      "location": "Tech Park",
+      "latitude": 17.4680,
+      "longitude": 78.3810,
+      "reported_at": "2026-10-15T12:15:00+05:30",
+      "journey_details": [],
+      "private_features": [],
+      "language": "English",
+      "is_synthetic_demo": true
+    },
+    {
+      "report_id": "FOUND_DEMO_NEG_OLD",
+      "report_type": "found",
+      "reporter_name": "Meera (Synthetic Demo)",
+      "reporter_contact_id": "demo_finder_meera",
+      "item_category": "bag",
+      "description": "Black backpack turned in at the depot five days later.",
+      "image_path": null,
+      "attributes": {
+        "category": "bag",
+        "item_type": "backpack",
+        "colour": "black"
+      },
+      "location": "City Bus Depot",
+      "latitude": 17.4620,
+      "longitude": 78.3710,
+      "reported_at": "2026-10-20T14:00:00+05:30",
+      "journey_details": [],
+      "private_features": [],
+      "language": "English",
+      "is_synthetic_demo": true
+    },
+    {
+      "report_id": "FOUND_DEMO_NEG_UNRELATED",
+      "report_type": "found",
+      "reporter_name": "Suresh (Synthetic Demo)",
+      "reporter_contact_id": "demo_finder_suresh",
+      "item_category": "wallet",
+      "description": "Brown leather wallet found on a bench at Metro Station.",
+      "image_path": "data/sample_demo_items/unrelated_brown_wallet.jpg",
+      "attributes": {
+        "category": "wallet",
+        "item_type": "wallet",
+        "colour": "brown",
+        "brand": "Fossil",
+        "pattern": "textured leather"
+      },
+      "location": "Metro Station",
+      "latitude": 17.3100,
+      "longitude": 78.4800,
+      "reported_at": "2026-10-16T16:45:00+05:30",
+      "journey_details": [],
+      "private_features": [],
+      "language": "English",
+      "is_synthetic_demo": true
+    },
+    {
+      "report_id": "FOUND_DEMO_NEG_INCOMPLETE",
+      "report_type": "found",
+      "reporter_name": "Vikram (Synthetic Demo)",
+      "reporter_contact_id": "demo_finder_vikram",
+      "item_category": null,
+      "description": "Found an unclaimed item near North Gate.",
+      "image_path": null,
+      "attributes": {},
+      "location": "North Gate",
+      "latitude": 17.4950,
+      "longitude": 78.3950,
+      "reported_at": "2026-10-17T11:00:00+05:30",
+      "journey_details": [],
+      "private_features": [],
+      "language": "English",
+      "is_synthetic_demo": true
+    },
+    {
+      "report_id": "FOUND_DEMO_NEG_NO_IMAGE",
+      "report_type": "found",
+      "reporter_name": "Ananya (Synthetic Demo)",
+      "reporter_contact_id": "demo_finder_ananya",
+      "item_category": "bag",
+      "description": "Black laptop bag without any keychain found near Central Library.",
+      "image_path": null,
+      "attributes": {
+        "category": "bag",
+        "item_type": "laptop bag",
+        "colour": "black",
+        "accessories": ["no keychain"]
+      },
+      "location": "Central Library",
+      "latitude": 17.4790,
+      "longitude": 78.3900,
+      "reported_at": "2026-10-15T18:30:00+05:30",
+      "journey_details": [],
+      "private_features": [],
+      "language": "English",
+      "is_synthetic_demo": true
+    }
+  ]
+}

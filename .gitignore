@@ -1,0 +1,50 @@
+# Environments & secrets (keep .env.example templates only)
+.env
+.env.*
+*.env
+!.env.example
+!frontend/.env.example
+
+# Virtual environments & Node dependencies
+.venv/
+venv/
+node_modules/
+frontend/node_modules/
+
+# Build & TypeScript outputs
+dist/
+build/
+frontend/dist/
+*.tsbuildinfo
+
+# Python caches & coverage/temp files
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.log
+*.tmp
+*.bak
+
+# Local SQLite databases & uploaded user/QR files
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+backend/uploads/**
+!backend/uploads/
+!backend/uploads/.gitkeep
+**/qr_codes/
+**/qr_codes/*.png
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

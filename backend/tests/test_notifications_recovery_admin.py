@@ -1,0 +1,1153 @@
+"""Tests for Notifications, Recovery Points (QR), and Admin RBAC APIs."""
+
+from pathlib import Path
+from fastapi.testclient import TestClient
+
+from app.services import notification_service
+from backend.tests.conftest import register_and_login
+
+
+def test_notifications_user_isolation_and_read_states(
+    client: TestClient, db_session
+) -> None:
+    u1_h, u1 = register_and_login(client, "User One", "u1_notif@example.com")
+    u2_h, _ = register_and_login(client, "User Two", "u2_notif@example.com")
+
+    n1 = notification_service.create_notification(
+        db=db_session,
+        user_id=u1["id"],
+        title="Match Found",
+        message="Potential match detected.",
+        notification_type="potential_match",
+    )
+    notification_service.create_notification(
+        db=db_session,
+        user_id=u1["id"],
+        title="Reminder",
+        message="Verify ownership.",
+        notification_type="verification_requested",
+    )
+
+    assert (
+        client.get("/api/v1/notifications/unread-count", headers=u1_h).json()[
+            "unread_count"
+        ]
+        == 2
+    )
+    assert (
+        client.get("/api/v1/notifications/unread-count", headers=u2_h).json()[
+            "unread_count"
+        ]
+        == 0
+    )
+
+    # User 2 cannot mark User 1's notification read
+    assert (
+        client.patch(
+            f"/api/v1/notifications/{n1.id}/read", headers=u2_h
+        ).status_code
+        == 403
+    )
+
+    # User 1 marks one read, then all read
+    r1 = client.patch(f"/api/v1/notifications/{n1.id}/read", headers=u1_h)
+    assert r1.status_code == 200
+    assert r1.json()["is_read"] is True
+    assert (
+        client.get("/api/v1/notifications/unread-count", headers=u1_h).json()[
+            "unread_count"
+        ]
+        == 1
+    )
+
+    r_all = client.patch("/api/v1/notifications/read-all", headers=u1_h)
+    assert r_all.status_code == 200
+    assert r_all.json()["marked_read"] == 1
+    assert (
+        client.get("/api/v1/notifications/unread-count", headers=u1_h).json()[
+            "unread_count"
+        ]
+        == 0
+    )
+
+
+def test_recovery_points_and_qr_generation(
+    client: TestClient, admin_user, test_settings
+) -> None:
+    user_h, _ = register_and_login(client, "Regular", "reg_rp@example.com")
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "AdminPass123!"},
+    ).json()
+    admin_h = {"Authorization": f"Bearer {admin_login['access_token']}"}
+
+    payload = {
+        "name": "Campus Security Desk (Demo)",
+        "description": "Synthetic demonstration recovery desk",
+        "location": "College Main Gate",
+        "latitude": 17.4401,
+        "longitude": 78.3489,
+        "is_synthetic_demo": True,
+    }
+
+    # Regular user forbidden
+    assert (
+        client.post("/api/v1/recovery-points", headers=user_h, json=payload).status_code
+        == 403
+    )
+
+    # Admin creates recovery point & generates QR
+    created = client.post("/api/v1/recovery-points", headers=admin_h, json=payload)
+    assert created.status_code == 201
+    point_id = created.json()["id"]
+
+    qr_resp = client.post(
+        f"/api/v1/recovery-points/{point_id}/generate-qr", headers=admin_h
+    )
+    assert qr_resp.status_code == 200
+    qr_data = qr_resp.json()
+    assert qr_data["qr_payload"] == f"findit://recovery-points/{point_id}"
+    assert qr_data["qr_destination_url"] == f"http://localhost:5173/recovery-points/{point_id}"
+    assert "admin@example.com" not in qr_data["qr_payload"]
+    qr_file = test_settings.upload_path / qr_data["qr_code_path"]
+    assert Path(qr_file).exists()
+
+    # Configurable local network IP QR destination URL supported and invalid schemes rejected
+    lan_qr = client.post(
+        f"/api/v1/recovery-points/{point_id}/generate-qr?base_url=http://192.168.1.42:5173",
+        headers=admin_h,
+    )
+    assert lan_qr.status_code == 200
+    assert (
+        lan_qr.json()["qr_destination_url"]
+        == f"http://192.168.1.42:5173/recovery-points/{point_id}"
+    )
+
+    bad_qr = client.post(
+        f"/api/v1/recovery-points/{point_id}/generate-qr?base_url=javascript:alert(1)",
+        headers=admin_h,
+    )
+    assert bad_qr.status_code == 400
+
+    # Regular user can list and view active recovery points and download the generated QR PNG
+    listed = client.get("/api/v1/recovery-points", headers=user_h)
+    assert listed.status_code == 200
+    assert len(listed.json()) == 1
+    assert listed.json()[0]["qr_destination_url"] == f"http://localhost:5173/recovery-points/{point_id}"
+    assert client.get(f"/api/v1/recovery-points/{point_id}", headers=user_h).status_code == 200
+    qr_img_resp = client.get(f"/api/v1/recovery-points/{point_id}/qr", headers=user_h)
+    assert qr_img_resp.status_code == 200
+    assert qr_img_resp.headers["content-type"] == "image/png"
+    assert qr_img_resp.content.startswith(b"\x89PNG")
+    lan_qr_png = client.get(
+        f"/api/v1/recovery-points/{point_id}/qr?base_url=http://192.168.1.42:5173",
+        headers=user_h,
+    )
+    assert lan_qr_png.status_code == 200
+    assert lan_qr_png.content.startswith(b"\x89PNG")
+
+
+def test_admin_endpoints_rbac_and_dashboard(client: TestClient, admin_user) -> None:
+    user_h, _ = register_and_login(client, "Normal User", "norm_adm@example.com")
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "AdminPass123!"},
+    ).json()
+    admin_h = {"Authorization": f"Bearer {admin_login['access_token']}"}
+
+    # Non-admin denied
+    assert client.get("/api/v1/admin/dashboard", headers=user_h).status_code == 403
+    assert client.get("/api/v1/admin/users", headers=user_h).status_code == 403
+    assert client.get("/api/v1/admin/items", headers=user_h).status_code == 403
+
+    item = client.post(
+        "/api/v1/items/lost",
+        headers=user_h,
+        data={"item_name": "Phone", "description": "Black phone lost in library"},
+    ).json()
+
+    dash = client.get("/api/v1/admin/dashboard", headers=admin_h)
+    assert dash.status_code == 200
+    d_json = dash.json()
+    assert d_json["total_users"] >= 2
+    assert d_json["lost_reports"] == 1
+    assert d_json["active_reports"] == 1
+
+    users = client.get("/api/v1/admin/users", headers=admin_h)
+    assert users.status_code == 200
+    for u in users.json()["items"]:
+        assert "hashed_password" not in u
+
+    mod = client.patch(
+        f"/api/v1/admin/items/{item['id']}/status",
+        headers=admin_h,
+        json={"status": "returned"},
+    )
+    assert mod.status_code == 200
+    assert mod.json()["status"] == "returned"
+
+
+def test_recovery_point_validation_update_and_mutual_handover_selection(
+    client: TestClient, admin_user
+) -> None:
+    owner_h, _ = register_and_login(client, "Vignan Owner", "owner_rp@example.com")
+    finder_h, _ = register_and_login(client, "Vijayawada Finder", "finder_rp@example.com")
+    outsider_h, _ = register_and_login(client, "Outsider", "outsider_rp@example.com")
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "AdminPass123!"},
+    ).json()
+    admin_h = {"Authorization": f"Bearer {admin_login['access_token']}"}
+
+    # Invalid coordinates (out of range and null-island 0,0) rejected
+    assert (
+        client.post(
+            "/api/v1/recovery-points",
+            headers=admin_h,
+            json={
+                "name": "Invalid Bounds",
+                "location": "Nowhere",
+                "latitude": 95.0,
+                "longitude": 80.5,
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/v1/recovery-points",
+            headers=admin_h,
+            json={
+                "name": "Null Island",
+                "location": "Ocean",
+                "latitude": 0.0,
+                "longitude": 0.0,
+            },
+        ).status_code
+        == 422
+    )
+
+    # Admin creates two recovery points with accurate landmark coordinates & DEMO DATA flags
+    rp1 = client.post(
+        "/api/v1/recovery-points",
+        headers=admin_h,
+        json={
+            "name": "Vignan Campus Security Gate (DEMO DATA)",
+            "location": "Vignan University Main Gate, Vadlamudi",
+            "latitude": 16.2334,
+            "longitude": 80.5509,
+            "is_synthetic_demo": True,
+        },
+    ).json()
+    rp2 = client.post(
+        "/api/v1/recovery-points",
+        headers=admin_h,
+        json={
+            "name": "Guntur NTR Bus Stand Helpdesk (DEMO DATA)",
+            "location": "NTR Bus Station Counter, Guntur",
+            "latitude": 16.2956,
+            "longitude": 80.4561,
+            "is_synthetic_demo": True,
+        },
+    ).json()
+
+    # Non-admin cannot update coordinates; admin can update with both lat & lon
+    assert (
+        client.put(
+            f"/api/v1/recovery-points/{rp2['id']}",
+            headers=owner_h,
+            json={"latitude": 16.3, "longitude": 80.45},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.put(
+            f"/api/v1/recovery-points/{rp2['id']}",
+            headers=admin_h,
+            json={"latitude": 16.3},
+        ).status_code
+        == 422
+    )
+    upd = client.put(
+        f"/api/v1/recovery-points/{rp2['id']}",
+        headers=admin_h,
+        json={
+            "location": "NTR Bus Station (RTC Bus Stand) Enquiry Counter, Guntur",
+            "latitude": 16.2956,
+            "longitude": 80.4561,
+        },
+    )
+    assert upd.status_code == 200
+    assert upd.json()["latitude"] == 16.2956
+    assert upd.json()["longitude"] == 80.4561
+
+    # Owner loses bag at Vignan University; Finder finds bag at Vijayawada Bus Stand
+    from backend.tests.conftest import make_png_bytes
+
+    img_a = make_png_bytes((20, 20, 25), accent_rgb=(210, 30, 30))
+    img_b = make_png_bytes((24, 24, 30), accent_rgb=(205, 32, 32))
+    lost = client.post(
+        "/api/v1/items/lost",
+        headers=owner_h,
+        data={
+            "item_name": "Black Laptop Bag",
+            "category": "bag",
+            "description": "Black laptop bag lost near campus",
+            "color": "black",
+            "location": "Vignan University, Vadlamudi",
+            "location_category": "College",
+            "latitude": "16.2334",
+            "longitude": "80.5509",
+        },
+        files={"image": ("lost.png", img_a, "image/png")},
+    ).json()
+    client.post(
+        "/api/v1/items/found",
+        headers=finder_h,
+        data={
+            "item_name": "Black Bag",
+            "category": "bag",
+            "description": "Black laptop bag found near bus stand",
+            "color": "black",
+            "location": "Vijayawada Bus Stand",
+            "location_category": "Bus",
+            "latitude": "16.5089",
+            "longitude": "80.6156",
+        },
+        files={"image": ("found.png", img_b, "image/png")},
+    )
+    match_id = client.post(f"/api/v1/matching/search/{lost['id']}", headers=owner_h).json()[
+        "matches"
+    ][0]["match_id"]
+
+    # Handover contexts clearly distinguish Lost Location, Found Location, and unselected Recovery Point
+    owner_ctx = client.get(
+        "/api/v1/recovery-points/matches/handover-contexts", headers=owner_h
+    ).json()
+    assert len(owner_ctx) == 1
+    ctx = owner_ctx[0]
+    assert ctx["match_id"] == match_id
+    assert ctx["lost_location"]["location_name"] == "Vignan University, Vadlamudi"
+    assert ctx["found_location"]["location_name"] == "Vijayawada Bus Stand"
+    assert ctx["found_location"]["location_name"] != rp1["location"]
+    assert ctx["selected_recovery_point"] is None
+
+    # Outsider denied handover selection
+    assert (
+        client.post(
+            f"/api/v1/recovery-points/matches/{match_id}/select",
+            headers=outsider_h,
+            json={"recovery_point_id": rp2["id"]},
+        ).status_code
+        == 403
+    )
+
+    # Owner proposes Point 2 -> owner_agreed=True, finder_agreed=False, mutually_agreed=False
+    step1 = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/select",
+        headers=owner_h,
+        json={"recovery_point_id": rp2["id"]},
+    )
+    assert step1.status_code == 200
+    s1 = step1.json()
+    assert s1["selected_recovery_point"]["id"] == rp2["id"]
+    assert s1["selected_recovery_point"]["latitude"] == 16.2956
+    assert s1["owner_agreed"] is True
+    assert s1["finder_agreed"] is False
+    assert s1["mutually_agreed"] is False
+
+    # Finder confirms the same Point 2 -> mutually_agreed=True and reflected on MatchDetails
+    step2 = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/select",
+        headers=finder_h,
+        json={"recovery_point_id": rp2["id"]},
+    )
+    assert step2.status_code == 200
+    s2 = step2.json()
+    assert s2["owner_agreed"] is True
+    assert s2["finder_agreed"] is True
+    assert s2["mutually_agreed"] is True
+    assert s2["lost_location"]["location_name"] == "Vignan University, Vadlamudi"
+    assert s2["found_location"]["location_name"] == "Vijayawada Bus Stand"
+
+    detail = client.get(f"/api/v1/matching/matches/{match_id}", headers=owner_h).json()
+    assert detail["handover"]["selected_recovery_point_id"] == rp2["id"]
+    assert detail["handover"]["mutually_agreed"] is True
+
+
+def test_handover_participants_explicit_confirmation_and_qr_privacy(
+    client: TestClient, admin_user
+) -> None:
+    # Register owner & finder with phone numbers and private verification answers
+    owner_h, _ = (
+        client.post(
+            "/api/v1/auth/register",
+            json={
+                "full_name": "Arjun Owner",
+                "email": "arjun_handover@example.com",
+                "password": "StrongPassword1!",
+                "phone_number": "+91-9876543210",
+            },
+        ),
+        None,
+    )
+    owner_tok = client.post(
+        "/api/v1/auth/login",
+        json={"email": "arjun_handover@example.com", "password": "StrongPassword1!"},
+    ).json()["access_token"]
+    owner_h = {"Authorization": f"Bearer {owner_tok}"}
+
+    client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Kavya Finder",
+            "email": "kavya_handover@example.com",
+            "password": "StrongPassword1!",
+            "phone_number": "+91-9123456789",
+        },
+    )
+    finder_tok = client.post(
+        "/api/v1/auth/login",
+        json={"email": "kavya_handover@example.com", "password": "StrongPassword1!"},
+    ).json()["access_token"]
+    finder_h = {"Authorization": f"Bearer {finder_tok}"}
+
+    outsider_h, _ = register_and_login(client, "Random Stranger", "stranger_h@example.com")
+    admin_tok = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "AdminPass123!"},
+    ).json()["access_token"]
+    admin_h = {"Authorization": f"Bearer {admin_tok}"}
+
+    rp = client.post(
+        "/api/v1/recovery-points",
+        headers=admin_h,
+        json={
+            "name": "Vijayawada PNBS Lost & Found Desk (DEMO DATA)",
+            "location": "Pandit Nehru Bus Station Helpdesk, Vijayawada",
+            "latitude": 16.5089,
+            "longitude": 80.6156,
+            "is_synthetic_demo": True,
+        },
+    ).json()
+
+    from backend.tests.conftest import make_png_bytes
+
+    img_a = make_png_bytes((20, 20, 25), accent_rgb=(210, 30, 30))
+    img_b = make_png_bytes((22, 22, 28), accent_rgb=(205, 35, 35))
+    lost = client.post(
+        "/api/v1/items/lost",
+        headers=owner_h,
+        data={
+            "item_name": "Black Laptop Bag",
+            "category": "bag",
+            "description": "Black laptop bag",
+            "color": "black",
+            "private_features": '[{"feature_id": "pf1", "question": "Secret tag?", "answer": "SilverLotus99"}]',
+            "location": "Vignan University, Vadlamudi",
+            "latitude": "16.2334",
+            "longitude": "80.5509",
+        },
+        files={"image": ("l.png", img_a, "image/png")},
+    ).json()
+    found = client.post(
+        "/api/v1/items/found",
+        headers=finder_h,
+        data={
+            "item_name": "Found Black Bag",
+            "category": "bag",
+            "description": "Black laptop bag found",
+            "color": "black",
+            "location": "Vijayawada Bus Stand",
+            "latitude": "16.5089",
+            "longitude": "80.6156",
+        },
+        files={"image": ("f.png", img_b, "image/png")},
+    ).json()
+    match_id = client.post(f"/api/v1/matching/search/{lost['id']}", headers=owner_h).json()[
+        "matches"
+    ][0]["match_id"]
+
+    # QR destination endpoint shows PUBLIC desk info only (works unauthenticated, zero PII or verification secrets)
+    pub_qr_dest = client.get(f"/api/v1/recovery-points/{rp['id']}")
+    assert pub_qr_dest.status_code == 200
+    pub_text = pub_qr_dest.text
+    assert rp["name"] in pub_text
+    assert "+91-9876543210" not in pub_text
+    assert "+91-9123456789" not in pub_text
+    assert "SilverLotus99" not in pub_text
+    assert "Arjun Owner" not in pub_text
+    assert "Kavya Finder" not in pub_text
+
+    # Private handover endpoints require authenticated match participation
+    assert client.get(f"/api/v1/recovery-points/matches/{match_id}/handover").status_code == 401
+    assert (
+        client.get(
+            f"/api/v1/recovery-points/matches/{match_id}/handover", headers=outsider_h
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            f"/api/v1/recovery-points/matches/{match_id}/confirm-handover",
+            headers=outsider_h,
+        ).status_code
+        == 403
+    )
+
+    # Cannot confirm handover before both parties mutually agree on a handover point
+    assert (
+        client.post(
+            f"/api/v1/recovery-points/matches/{match_id}/confirm-handover",
+            headers=finder_h,
+        ).status_code
+        == 409
+    )
+
+    # Owner & Finder mutually agree on recovery point
+    client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/select",
+        headers=owner_h,
+        json={"recovery_point_id": rp["id"]},
+    )
+    agreed = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/select",
+        headers=finder_h,
+        json={"recovery_point_id": rp["id"]},
+    )
+    assert agreed.status_code == 200
+    ag_json = agreed.json()
+    assert ag_json["handover_status"] == "ready_for_handover"
+    assert ag_json["owner_participant"]["role_label"] == "Item Owner"
+    assert ag_json["owner_participant"]["display_name"] == "Arjun Owner"
+    assert "Receives the item" in ag_json["owner_participant"]["responsibility"]
+    assert ag_json["finder_participant"]["role_label"] == "Finder"
+    assert ag_json["finder_participant"]["display_name"] == "Kavya Finder"
+    assert "Brings the found item" in ag_json["finder_participant"]["responsibility"]
+    # Never expose phone numbers, emails, or private verification answers
+    assert "+91-" not in agreed.text
+    assert "@example.com" not in agreed.text
+    assert "SilverLotus99" not in agreed.text
+
+    # Scanning QR endpoint still NEVER marks items recovered automatically
+    client.get(f"/api/v1/recovery-points/{rp['id']}")
+    assert client.get(f"/api/v1/items/{lost['id']}", headers=owner_h).json()["status"] == "active"
+
+    # Unverified match CANNOT confirm physical handover even after recovery point agreement
+    unverified_attempt = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/confirm-handover",
+        headers=finder_h,
+    )
+    assert unverified_attempt.status_code == 409
+
+    # Owner completes private ownership verification first
+    ver_start = client.post(f"/api/v1/verification/{match_id}/start", headers=owner_h, json={})
+    assert ver_start.status_code == 200
+    qid = ver_start.json()["questions"][0]["question_id"]
+    ver_ans = client.post(
+        f"/api/v1/verification/{match_id}/answer",
+        headers=owner_h,
+        json={"submitted_answers": {qid: "SilverLotus99"}},
+    )
+    assert ver_ans.status_code == 200 and ver_ans.json()["status"] == "verified"
+
+    # Finder confirms item brought to handover point -> partially confirmed, not yet returned
+    finder_conf = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/confirm-handover",
+        headers=finder_h,
+    )
+    assert finder_conf.status_code == 200
+    fc = finder_conf.json()
+    assert fc["finder_handover_confirmed"] is True
+    assert fc["owner_handover_confirmed"] is False
+    assert fc["handover_completed"] is False
+    assert fc["handover_status"] == "partially_confirmed"
+    assert client.get(f"/api/v1/items/{lost['id']}", headers=owner_h).json()["status"] == "matched"
+
+    # Owner confirms item received -> completed and both items marked returned
+    owner_conf = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/confirm-handover",
+        headers=owner_h,
+    )
+    assert owner_conf.status_code == 200
+    oc = owner_conf.json()
+    assert oc["finder_handover_confirmed"] is True
+    assert oc["owner_handover_confirmed"] is True
+    assert oc["handover_completed"] is True
+    assert oc["handover_status"] == "completed"
+    assert client.get(f"/api/v1/items/{lost['id']}", headers=owner_h).json()["status"] == "returned"
+    assert client.get(f"/api/v1/items/{found['id']}", headers=finder_h).json()["status"] == "returned"
+
+
+def test_handover_eligibility_blocks_suggested_under_review_rejected_and_allows_manual_approved(
+    client: TestClient,
+    db_session,
+    admin_user,
+) -> None:
+    from app.models.item import Item
+    from app.models.match import Match
+    from backend.tests.conftest import make_png_bytes
+
+    owner_h, _ = register_and_login(client, "Eli Owner", "elig_owner@example.com")
+    finder_h, _ = register_and_login(client, "Eli Finder", "elig_finder@example.com")
+    outsider_h, _ = register_and_login(client, "Eli Outsider", "elig_outsider@example.com")
+    admin_tok = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "AdminPass123!"},
+    ).json()["access_token"]
+    admin_h = {"Authorization": f"Bearer {admin_tok}"}
+
+    rp = client.post(
+        "/api/v1/recovery-points",
+        headers=admin_h,
+        json={
+            "name": "Eligibility Desk (DEMO DATA)",
+            "location": "Campus Desk",
+            "latitude": 16.2334,
+            "longitude": 80.5509,
+            "is_synthetic_demo": True,
+        },
+    ).json()
+
+    lost = client.post(
+        "/api/v1/items/lost",
+        headers=owner_h,
+        data={"item_name": "Eli Bag", "category": "bag", "description": "Black bag", "color": "black"},
+        files={"image": ("el.png", make_png_bytes((20, 20, 25)), "image/png")},
+    ).json()
+    found = client.post(
+        "/api/v1/items/found",
+        headers=finder_h,
+        data={"item_name": "Eli Found Bag", "category": "bag", "description": "Black bag found", "color": "black"},
+        files={"image": ("ef.png", make_png_bytes((22, 22, 28)), "image/png")},
+    ).json()
+
+    match_obj = db_session.query(Match).filter(
+        Match.lost_item_id == lost["id"],
+        Match.found_item_id == found["id"],
+    ).first()
+    if match_obj is None:
+        match_obj = Match(
+            lost_item_id=lost["id"],
+            found_item_id=found["id"],
+            overall_score=0.72,
+            evidence_coverage=0.8,
+            explanation="Eligibility test match",
+            status="suggested",
+        )
+        db_session.add(match_obj)
+        db_session.commit()
+        db_session.refresh(match_obj)
+
+    client.post(f"/api/v1/recovery-points/matches/{match_obj.id}/select", headers=owner_h, json={"recovery_point_id": rp["id"]})
+    client.post(f"/api/v1/recovery-points/matches/{match_obj.id}/select", headers=finder_h, json={"recovery_point_id": rp["id"]})
+
+    # suggested, under_review, rejected, manual_rejected must ALL be rejected (409)
+    for bad_status in ("suggested", "under_review", "rejected", "manual_rejected"):
+        match_obj.status = bad_status
+        db_session.add(match_obj)
+        db_session.commit()
+        res = client.post(f"/api/v1/recovery-points/matches/{match_obj.id}/confirm-handover", headers=owner_h)
+        assert res.status_code == 409, f"Expected 409 for status={bad_status}, got {res.status_code}"
+        assert db_session.get(Item, lost["id"]).status != "returned"
+
+    # Unauthorized outsider rejected (403)
+    match_obj.status = "manual_approved"
+    db_session.add(match_obj)
+    db_session.commit()
+    assert (
+        client.post(
+            f"/api/v1/recovery-points/matches/{match_obj.id}/confirm-handover",
+            headers=outsider_h,
+        ).status_code
+        == 403
+    )
+
+    # manual_approved allows explicit two-party handover completion (single confirmation stays incomplete)
+    p1 = client.post(f"/api/v1/recovery-points/matches/{match_obj.id}/confirm-handover", headers=owner_h).json()
+    assert p1["handover_completed"] is False
+    p2 = client.post(f"/api/v1/recovery-points/matches/{match_obj.id}/confirm-handover", headers=finder_h).json()
+    assert p2["handover_completed"] is True
+    db_session.expire_all()
+    assert db_session.get(Item, lost["id"]).status == "returned"
+    assert db_session.get(Item, found["id"]).status == "returned"
+
+
+def test_qr_url_generation_local_vs_production(
+    client: TestClient, admin_user, test_settings
+) -> None:
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "AdminPass123!"},
+    ).json()
+    admin_h = {"Authorization": f"Bearer {admin_login['access_token']}"}
+    user_h, _ = register_and_login(client, "QR Checker", "qr_prod_check@example.com")
+
+    created = client.post(
+        "/api/v1/recovery-points",
+        headers=admin_h,
+        json={
+            "name": "Guntur NTR Bus Stand Helpdesk (DEMO DATA)",
+            "location": "NTR Bus Station, Guntur",
+            "latitude": 16.2956,
+            "longitude": 80.4561,
+            "is_synthetic_demo": True,
+        },
+    )
+    assert created.status_code == 201
+    point_id = created.json()["id"]
+
+    # Local dev allows localhost and LAN IP
+    local_qr = client.post(
+        f"/api/v1/recovery-points/{point_id}/generate-qr", headers=admin_h
+    )
+    assert local_qr.status_code == 200
+    assert (
+        local_qr.json()["qr_destination_url"]
+        == f"http://localhost:5173/recovery-points/{point_id}"
+    )
+
+    # Production enforces HTTPS deployed VITE_PUBLIC_APP_URL and blocks localhost/LAN overrides
+    orig_env = test_settings.app_env
+    orig_front = test_settings.frontend_base_url
+    orig_vite = test_settings.vite_public_app_url
+    try:
+        test_settings.app_env = "production"
+        test_settings.frontend_base_url = "https://findit.example.com"
+        test_settings.vite_public_app_url = "https://findit.example.com"
+
+        prod_qr = client.post(
+            f"/api/v1/recovery-points/{point_id}/generate-qr", headers=admin_h
+        )
+        assert prod_qr.status_code == 200
+        assert (
+            prod_qr.json()["qr_destination_url"]
+            == f"https://findit.example.com/recovery-points/{point_id}"
+        )
+        assert "does not auto-verify" in prod_qr.json()["message"].lower()
+
+        listed_pt = client.get(f"/api/v1/recovery-points/{point_id}", headers=user_h).json()
+        assert (
+            listed_pt["qr_destination_url"]
+            == f"https://findit.example.com/recovery-points/{point_id}"
+        )
+
+        # Reject localhost, loopback, private LAN IP, and insecure http:// in production
+        for forbidden_base in (
+            "http://localhost:5173",
+            "https://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://192.168.1.42:5173",
+            "https://192.168.1.42:5173",
+            "http://findit.example.com",
+        ):
+            bad = client.post(
+                f"/api/v1/recovery-points/{point_id}/generate-qr?base_url={forbidden_base}",
+                headers=admin_h,
+            )
+            assert bad.status_code == 400
+            assert bad.json()["error"]["code"] == "INVALID_QR_BASE_URL"
+    finally:
+        test_settings.app_env = orig_env
+        test_settings.frontend_base_url = orig_front
+        test_settings.vite_public_app_url = orig_vite
+
+
+def test_handover_location_notifications_mutual_agreement_schedule_and_dedup(
+    client: TestClient, admin_user
+) -> None:
+    from backend.tests.conftest import make_png_bytes
+
+    client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Surya Owner",
+            "email": "owner_hn@example.com",
+            "password": "StrongPassword1!",
+            "phone_number": "+91-9888877777",
+        },
+    )
+    owner_h = {
+        "Authorization": f"Bearer {client.post('/api/v1/auth/login', json={'email': 'owner_hn@example.com', 'password': 'StrongPassword1!'}).json()['access_token']}"
+    }
+    client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Meera Finder",
+            "email": "finder_hn@example.com",
+            "password": "StrongPassword1!",
+            "phone_number": "+91-9777766666",
+        },
+    )
+    finder_h = {
+        "Authorization": f"Bearer {client.post('/api/v1/auth/login', json={'email': 'finder_hn@example.com', 'password': 'StrongPassword1!'}).json()['access_token']}"
+    }
+    outsider_h, _ = register_and_login(client, "Outsider User", "outsider_hn@example.com")
+    admin_h = {
+        "Authorization": f"Bearer {client.post('/api/v1/auth/login', json={'email': 'admin@example.com', 'password': 'AdminPass123!'}).json()['access_token']}"
+    }
+
+    rp1 = client.post(
+        "/api/v1/recovery-points",
+        headers=admin_h,
+        json={
+            "name": "Vignan Main Gate Security Desk (DEMO DATA)",
+            "location": "Vignan University Gate 1, Vadlamudi",
+            "landmark": "Beside Main Security Cabin, Gate 1",
+            "latitude": 16.2334,
+            "longitude": 80.5509,
+            "is_synthetic_demo": True,
+        },
+    ).json()
+    rp2 = client.post(
+        "/api/v1/recovery-points",
+        headers=admin_h,
+        json={
+            "name": "Vijayawada Bus Stand Helpdesk (DEMO DATA)",
+            "location": "PNBS Concourse, Vijayawada",
+            "landmark": "Near Counter 4, Main Concourse",
+            "latitude": 16.5089,
+            "longitude": 80.6156,
+            "is_synthetic_demo": True,
+        },
+    ).json()
+
+    img_a = make_png_bytes((20, 22, 28), accent_rgb=(215, 25, 25))
+    img_b = make_png_bytes((22, 24, 30), accent_rgb=(205, 35, 35))
+    lost = client.post(
+        "/api/v1/items/lost",
+        headers=owner_h,
+        data={
+            "item_name": "Black Laptop Bag",
+            "category": "bag",
+            "description": "Black laptop bag with red keychain",
+            "color": "black",
+            "private_features": '[{"feature_id": "pf1", "question": "Secret pouch tag?", "answer": "TopSecretTag88"}]',
+            "location": "Vignan Gate",
+            "latitude": "16.2334",
+            "longitude": "80.5509",
+        },
+        files={"image": ("l.png", img_a, "image/png")},
+    ).json()
+    found = client.post(
+        "/api/v1/items/found",
+        headers=finder_h,
+        data={
+            "item_name": "Found Laptop Backpack",
+            "category": "bag",
+            "description": "Black backpack found at bus bay",
+            "color": "black",
+            "location": "Vijayawada Bus Stand",
+            "latitude": "16.5089",
+            "longitude": "80.6156",
+        },
+        files={"image": ("f.png", img_b, "image/png")},
+    ).json()
+    match_id = client.post(f"/api/v1/matching/search/{lost['id']}", headers=owner_h).json()[
+        "matches"
+    ][0]["match_id"]
+
+    # Step 1: Owner proposes rp1 -> no handover_location_confirmed notifications yet
+    prop = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/select",
+        headers=owner_h,
+        json={"recovery_point_id": rp1["id"]},
+    )
+    assert prop.status_code == 200
+    assert prop.json()["mutually_agreed"] is False
+    owner_notifs_before = client.get("/api/v1/notifications", headers=owner_h).json()["items"]
+    finder_notifs_before = client.get("/api/v1/notifications", headers=finder_h).json()["items"]
+    assert not any(
+        n["notification_type"] == "handover_location_confirmed" for n in owner_notifs_before
+    )
+    assert not any(
+        n["notification_type"] == "handover_location_confirmed" for n in finder_notifs_before
+    )
+
+    # Step 2: Finder confirms rp1 -> mutually agreed -> BOTH Owner & Finder notified
+    agreed = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/select",
+        headers=finder_h,
+        json={"recovery_point_id": rp1["id"]},
+    )
+    assert agreed.status_code == 200
+    assert agreed.json()["mutually_agreed"] is True
+
+    # Outsider gets zero handover notifications and cannot read/mark-read participants' notifications
+    outsider_notifs = client.get("/api/v1/notifications", headers=outsider_h).json()["items"]
+    assert outsider_notifs == []
+
+    owner_notifs = [
+        n
+        for n in client.get("/api/v1/notifications", headers=owner_h).json()["items"]
+        if n["notification_type"] == "handover_location_confirmed"
+    ]
+    finder_notifs = [
+        n
+        for n in client.get("/api/v1/notifications", headers=finder_h).json()["items"]
+        if n["notification_type"] == "handover_location_confirmed"
+    ]
+    assert len(owner_notifs) == 1
+    assert len(finder_notifs) == 1
+
+    on = owner_notifs[0]
+    fn = finder_notifs[0]
+    assert "Your item recovery handover location is confirmed. Please visit:" in on["message"]
+    assert "Your handover location is confirmed. Please bring the found item to:" in fn["message"]
+    assert rp1["name"] in on["message"]
+    assert "Beside Main Security Cabin, Gate 1" in on["message"]
+    assert "Open Google Maps to navigate to this location." in on["message"]
+
+    # Security: no PII or private verification secrets anywhere in payloads
+    for payload_text in (str(on), str(fn)):
+        assert "+91-9888877777" not in payload_text
+        assert "+91-9777766666" not in payload_text
+        assert "owner_hn@example.com" not in payload_text
+        assert "finder_hn@example.com" not in payload_text
+        assert "TopSecretTag88" not in payload_text
+
+    # Outsider cannot mark owner's notification read
+    assert (
+        client.patch(f"/api/v1/notifications/{on['id']}/read", headers=outsider_h).status_code
+        == 403
+    )
+
+    # Extra metadata checks
+    oed = on["extra_data"]
+    fed = fn["extra_data"]
+    assert oed["match_id"] == match_id
+    assert oed["item_name"] == "Black Laptop Bag"
+    assert oed["item_image_url"].startswith(f"/api/v1/items/{lost['id']}/image")
+    assert fed["item_name"] == "Found Laptop Backpack"
+    assert fed["item_image_url"].startswith(f"/api/v1/items/{found['id']}/image")
+    assert oed["landmark"] == "Beside Main Security Cabin, Gate 1"
+    assert oed["google_maps_url"] == "https://www.google.com/maps/dir/?api=1&destination=16.2334,80.5509"
+    assert oed["owner_name"] == "Surya Owner"
+    assert oed["owner_role"] == "Item Owner"
+    assert oed["finder_name"] == "Meera Finder"
+    assert oed["finder_role"] == "Finder"
+    assert oed["schedule_confirmed"] is False
+    assert oed["handover_scheduled_at"] is None
+
+    # Owner can fetch lost item image via notification item_image_url, Finder gets 403 on lost image
+    assert client.get(oed["item_image_url"], headers=owner_h).status_code == 200
+    assert client.get(oed["item_image_url"], headers=finder_h).status_code == 403
+    assert client.get(fed["item_image_url"], headers=finder_h).status_code == 200
+
+    # Step 3: Repeating the same confirmation does NOT create duplicate notifications
+    dup = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/select",
+        headers=finder_h,
+        json={"recovery_point_id": rp1["id"]},
+    )
+    assert dup.status_code == 200
+    assert (
+        len(
+            [
+                n
+                for n in client.get("/api/v1/notifications", headers=owner_h).json()["items"]
+                if n["notification_type"] == "handover_location_confirmed"
+            ]
+        )
+        == 1
+    )
+
+    # Step 4: Schedule proposal (unconfirmed) must NOT show as confirmed or trigger update notification
+    sched_prop = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/schedule",
+        headers=owner_h,
+        json={"scheduled_handover_at": "2026-12-30T10:30:00Z"},
+    )
+    assert sched_prop.status_code == 200
+    assert sched_prop.json()["schedule_confirmed"] is False
+    assert not any(
+        n["notification_type"] == "handover_schedule_updated"
+        for n in client.get("/api/v1/notifications", headers=owner_h).json()["items"]
+    )
+
+    # Step 5: Finder confirms proposed schedule -> BOTH receive handover_schedule_updated
+    sched_conf = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/schedule",
+        headers=finder_h,
+        json={"scheduled_handover_at": "2026-12-30T10:30:00Z"},
+    )
+    assert sched_conf.status_code == 200
+    assert sched_conf.json()["schedule_confirmed"] is True
+
+    owner_sched_notifs = [
+        n
+        for n in client.get("/api/v1/notifications", headers=owner_h).json()["items"]
+        if n["notification_type"] == "handover_schedule_updated"
+    ]
+    finder_sched_notifs = [
+        n
+        for n in client.get("/api/v1/notifications", headers=finder_h).json()["items"]
+        if n["notification_type"] == "handover_schedule_updated"
+    ]
+    assert len(owner_sched_notifs) == 1
+    assert len(finder_sched_notifs) == 1
+    assert owner_sched_notifs[0]["extra_data"]["schedule_confirmed"] is True
+    assert owner_sched_notifs[0]["extra_data"]["handover_scheduled_at"] is not None
+
+    # Step 6: Proposing a different location requires mutual agreement again & sends new notifications once agreed
+    reprop = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/select",
+        headers=owner_h,
+        json={"recovery_point_id": rp2["id"]},
+    )
+    assert reprop.status_code == 200
+    assert reprop.json()["mutually_agreed"] is False
+    assert (
+        len(
+            [
+                n
+                for n in client.get("/api/v1/notifications", headers=owner_h).json()["items"]
+                if n["notification_type"] == "handover_location_confirmed"
+            ]
+        )
+        == 1
+    )
+    reagreed = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/select",
+        headers=finder_h,
+        json={"recovery_point_id": rp2["id"]},
+    )
+    assert reagreed.status_code == 200
+    assert reagreed.json()["mutually_agreed"] is True
+    owner_confirmed_all = [
+        n
+        for n in client.get("/api/v1/notifications", headers=owner_h).json()["items"]
+        if n["notification_type"] == "handover_location_confirmed"
+    ]
+    assert len(owner_confirmed_all) == 2
+    assert any(
+        n["extra_data"]["recovery_point_name"] == rp2["name"]
+        and n["extra_data"]["landmark"] == "Near Counter 4, Main Concourse"
+        for n in owner_confirmed_all
+    )
+
+
+def test_handover_notification_missing_coordinates_handled_safely(
+    client: TestClient, admin_user, db_session
+) -> None:
+    from app.models.recovery_point import RecoveryPoint
+    from app.services.recovery_service import build_google_maps_url
+    from backend.tests.conftest import make_png_bytes
+
+    assert build_google_maps_url(None, None) is None
+    assert build_google_maps_url(0.0, 0.0) is None
+
+    owner_h, _ = register_and_login(client, "NoCoord Owner", "nocoord_o@example.com")
+    finder_h, _ = register_and_login(client, "NoCoord Finder", "nocoord_f@example.com")
+    admin_h = {
+        "Authorization": f"Bearer {client.post('/api/v1/auth/login', json={'email': 'admin@example.com', 'password': 'AdminPass123!'}).json()['access_token']}"
+    }
+
+    rp = client.post(
+        "/api/v1/recovery-points",
+        headers=admin_h,
+        json={
+            "name": "Campus Desk Pending Coords (DEMO DATA)",
+            "location": "North Annex Helpdesk",
+            "landmark": "North Wing Lobby",
+            "latitude": 16.51,
+            "longitude": 80.62,
+            "is_synthetic_demo": True,
+        },
+    ).json()
+    rp_row = db_session.query(RecoveryPoint).filter(RecoveryPoint.id == rp["id"]).first()
+    rp_row.latitude = 0.0
+    rp_row.longitude = 0.0
+    db_session.commit()
+
+    img_a = make_png_bytes((25, 25, 25), accent_rgb=(210, 30, 30))
+    img_b = make_png_bytes((27, 27, 27), accent_rgb=(205, 35, 35))
+    lost = client.post(
+        "/api/v1/items/lost",
+        headers=owner_h,
+        data={
+            "item_name": "Wallet",
+            "category": "wallet",
+            "description": "Black wallet",
+            "color": "black",
+        },
+        files={"image": ("w1.png", img_a, "image/png")},
+    ).json()
+    found = client.post(
+        "/api/v1/items/found",
+        headers=finder_h,
+        data={
+            "item_name": "Black Wallet",
+            "category": "wallet",
+            "description": "Black wallet found",
+            "color": "black",
+        },
+        files={"image": ("w2.png", img_b, "image/png")},
+    ).json()
+    match_id = client.post(f"/api/v1/matching/search/{lost['id']}", headers=owner_h).json()[
+        "matches"
+    ][0]["match_id"]
+
+    client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/select",
+        headers=owner_h,
+        json={"recovery_point_id": rp["id"]},
+    )
+    agreed = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/select",
+        headers=finder_h,
+        json={"recovery_point_id": rp["id"]},
+    )
+    assert agreed.status_code == 200
+    assert agreed.json()["google_maps_url"] is None
+
+    owner_notifs = [
+        n
+        for n in client.get("/api/v1/notifications", headers=owner_h).json()["items"]
+        if n["notification_type"] == "handover_location_confirmed"
+    ]
+    assert len(owner_notifs) == 1
+    ed = owner_notifs[0]["extra_data"]
+    assert ed["google_maps_url"] is None
+    assert ed["latitude"] is None
+    assert ed["longitude"] is None
+    assert "Google Maps navigation is unavailable" in owner_notifs[0]["message"]
+
+
+def test_seed_demo_recovery_points_excludes_guntur_and_preserves_vignan_and_vijayawada(
+    client: TestClient, db_session, test_settings
+) -> None:
+    from app.models.recovery_point import RecoveryPoint
+    from app.services import recovery_service
+    from scripts.seed_demo_data import _sync_demo_recovery_points
+
+    user_h, _ = register_and_login(client, "RP Seed Checker", "rp_seed@example.com")
+
+    # Insert legacy Guntur row to confirm cleanup removes unreferenced Guntur without touching Vignan/Vijayawada
+    legacy = RecoveryPoint(
+        name="Guntur NTR Bus Stand Helpdesk (DEMO DATA)",
+        description="Deprecated demo point",
+        location="NTR Bus Station (RTC Bus Stand) Enquiry Counter, Guntur",
+        latitude=16.2956,
+        longitude=80.4561,
+        is_active=True,
+        is_synthetic_demo=True,
+    )
+    db_session.add(legacy)
+    db_session.commit()
+
+    _sync_demo_recovery_points(db_session, test_settings)
+
+    active_names = [p.name for p in recovery_service.list_active_recovery_points(db_session)]
+    assert "Guntur NTR Bus Stand Helpdesk (DEMO DATA)" not in active_names
+    assert active_names == [
+        "Vignan Campus Security Gate (DEMO DATA)",
+        "Vijayawada PNBS Lost & Found Desk (DEMO DATA)",
+    ]
+
+    listed = client.get("/api/v1/recovery-points", headers=user_h)
+    assert listed.status_code == 200
+    assert [p["name"] for p in listed.json()] == [
+        "Vignan Campus Security Gate (DEMO DATA)",
+        "Vijayawada PNBS Lost & Found Desk (DEMO DATA)",
+    ]
