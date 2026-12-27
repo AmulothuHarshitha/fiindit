@@ -20,15 +20,17 @@ def normalize_database_url(database_url: str) -> str:
 
 def create_db_engine(database_url: str):
     normalized_url = normalize_database_url(database_url)
-    connect_args = {}
-    if normalized_url.startswith("sqlite"):
-        connect_args = {"check_same_thread": False}
-    engine = create_engine(
-        normalized_url,
-        connect_args=connect_args,
-        future=True,
-        pool_pre_ping=True,
-    )
+    is_sqlite = normalized_url.startswith("sqlite")
+    connect_args = {"check_same_thread": False} if is_sqlite else {}
+    engine_kwargs = {
+        "connect_args": connect_args,
+        "future": True,
+        "pool_pre_ping": True,
+    }
+    if not is_sqlite:
+        # Recycle connections cleanly across Neon Serverless idle scale-to-zero cycles
+        engine_kwargs["pool_recycle"] = 300
+    engine = create_engine(normalized_url, **engine_kwargs)
     if normalized_url.startswith("sqlite"):
         @event.listens_for(engine, "connect")
         def _set_sqlite_pragma(dbapi_connection, connection_record) -> None:

@@ -1,8 +1,19 @@
+# Render Free ($0/month) Blueprint for FindIt AI Backend (paired with Vercel Hobby + Neon Free PostgreSQL)
+# Existing Render services (Time-table, SAATHI AI) remain untouched; this defines a separate new service only.
+#
+# CRITICAL MEMORY & STORAGE NOTES FOR RENDER FREE (512 MB RAM, Ephemeral Disk):
+# - App boot with AI_MODEL_LOADING=lazy uses ~109 MB RAM (auth, DB CRUD, chat, recovery points work).
+# - Real CLIP ViT-B/32 + Multilingual MiniLM inference peaks at ~721 MB (CLIP) / ~1,091 MB (combined),
+#   exceeding Render Free's 512 MB RAM limit (OOM risk when running real PyTorch AI matching).
+# - Render Free has no persistent disk: uploads/QR PNGs written under /tmp reset on restarts/15-min sleep.
+#   For persistent uploads + full real AI at $0, deploy the included Dockerfile on >= 2 GB RAM free hosting
+#   (OCI Always Free 12 GB ARM VM or Google Cloud Run 2Gi Always Free + external R2/Supabase storage).
+
 services:
   - type: web
     name: findit-ai-backend
     runtime: python
-    plan: standard # Minimum 2 GB RAM required for CLIP ViT-B/32 + Multilingual MiniLM-L12-v2
+    plan: free
     healthCheckPath: /health
     buildCommand: >-
       python -m pip install --upgrade pip &&
@@ -10,10 +21,6 @@ services:
       python -m pip install -r backend/requirements-phase2.txt
     preDeployCommand: python -m alembic -c backend/alembic.ini upgrade head
     startCommand: cd backend && PYTHONPATH=..:. python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
-    disk:
-      name: findit-persistent-storage
-      mountPath: /var/data/findit
-      sizeGB: 10
     envVars:
       - key: APP_ENV
         value: production
@@ -28,26 +35,24 @@ services:
       - key: STORAGE_BACKEND
         value: local
       - key: UPLOAD_DIR
-        value: /var/data/findit/uploads
+        value: /tmp/findit_uploads
       - key: QR_DIR
-        value: /var/data/findit/qr_codes
-      - key: FINDIT_MODEL_CACHE_DIR
-        value: /var/data/findit/hf_cache
+        value: /tmp/findit_qr_codes
       - key: MAX_UPLOAD_SIZE_MB
         value: "5"
       - key: AI_MODEL_LOADING
         value: lazy
       - key: AI_ALLOW_DOWNLOAD
-        value: "true"
+        value: "false"
       - key: FINDIT_DEVICE
         value: cpu
       - key: DATABASE_URL
-        sync: false
+        sync: false # Set to Neon Free PostgreSQL URI: postgresql+psycopg2://...?sslmode=require
       - key: JWT_SECRET_KEY
-        sync: false
+        sync: false # Generate >= 32-char random secret
       - key: CORS_ORIGINS
-        sync: false
+        sync: false # Set to exact Vercel HTTPS URL (e.g. https://your-app.vercel.app)
       - key: FRONTEND_BASE_URL
-        sync: false
+        sync: false # Set to exact Vercel HTTPS URL
       - key: VITE_PUBLIC_APP_URL
-        sync: false
+        sync: false # Set to exact Vercel HTTPS URL

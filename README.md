@@ -128,20 +128,34 @@ npm.cmd run build
 
 ---
 
-## Production Deployment (Vercel + Render + Managed PostgreSQL)
+## Zero-Cost Production Deployment ($0/month Architecture)
 
-FindIt AI includes pre-configured production files: [render.yaml](render.yaml), [frontend/vercel.json](frontend/vercel.json), [.python-version](.python-version), and [scripts/bootstrap_production.py](scripts/bootstrap_production.py). See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for architecture details.
+> **Measured Memory Audit vs. Render Free (`512 MB` RAM):**
+> - **FastAPI Startup (`AI_MODEL_LOADING=lazy`):** `108.7 MB` RAM (fits cleanly in `512 MB` for Auth, Items CRUD, Inbox, Chat, Verification, Recovery Points).
+> - **Real CLIP ViT-B/32 Image Inference:** **`712.8 MB` WorkingSet / `720.6 MB` Peak RAM**.
+> - **Real CLIP + Multilingual MiniLM-L12-v2 Combined Inference:** **`1,091.4 MB` (~1.09 GB) Peak RAM**.
+> - **Quantized Sequential Benchmark (`CLIPVisionModelWithProjection` + `qint8` + unload + `gc.collect()`):** Importing `torch + transformers + sentence_transformers` alone takes **`354.0 MB`**, and dynamic quantization + unload still spiked to **`1,157.7 MB` Peak** (CLIP) and **`1,745.5 MB` Peak** (MiniLM) while shifting similarity scores (`0.8914 -> 0.8797`, `0.5607 -> 0.5295`).
+> - **Result:** [render.yaml](render.yaml) configures **Render Free (`plan: free`)** with `AI_MODEL_LOADING=lazy`, `AI_ALLOW_DOWNLOAD=false`, `--workers 1`, and ephemeral `/tmp` directories (keeping your existing Render services **Time-table** and **SAATHI AI** untouched and using **$0**). However, **Render Free's `512 MB` RAM limit cannot execute local PyTorch CLIP + MiniLM inference cleanly without OOM**, and Render Free has no persistent disk across restarts. To run full real AI matching at `$0/month` cleanly, deploy [Dockerfile](Dockerfile) on a `>= 2 GB RAM` free host (OCI Always Free `12 GB` ARM VM or Google Cloud Run `2Gi` Always Free) paired with **Vercel Hobby** + **Neon Free PostgreSQL**.
 
-### 1. Managed PostgreSQL Setup & Migrations
-Provision a Managed PostgreSQL database (Render PostgreSQL, Neon, Supabase, or RDS) and copy its connection string:
-- `DATABASE_URL=postgresql+psycopg2://USER:PASSWORD@HOST:5432/DB_NAME` (`psycopg2-binary` is included in `backend/requirements-phase2.txt`).
-- Apply Alembic migrations before starting production traffic:
+FindIt AI includes pre-configured zero-cost files: [render.yaml](render.yaml) (`plan: free`), [frontend/vercel.json](frontend/vercel.json), [Dockerfile](Dockerfile), [.dockerignore](.dockerignore), [.python-version](.python-version), and [scripts/bootstrap_production.py](scripts/bootstrap_production.py). See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for details.
+
+### Stack Overview (`Vercel Hobby + Render Free / >=2GB Container + Neon Free PostgreSQL`)
+- **Frontend:** **Vercel Hobby** (`$0/mo`, non-commercial/hackathon projects, `100 GB` bandwidth, SPA fallback via [frontend/vercel.json](frontend/vercel.json)).
+- **Database:** **Neon Free PostgreSQL** (`$0/mo` permanently, `1 GB` storage, no 30-day expiry; `psycopg2-binary` + `pool_pre_ping=True` + `pool_recycle=300` already configured).
+- **Backend Options (`$0/mo`):**
+  1. **Render Free Blueprint ([render.yaml](render.yaml), `plan: free`, `512 MB` RAM):** Runs API server (`~109 MB` at boot) with Neon Postgres (`DATABASE_URL`); returns `503 AI_MODEL_UNAVAILABLE` when `AI_ALLOW_DOWNLOAD=false` or risks OOM (`>512 MB`) if PyTorch loads CLIP/MiniLM; `/tmp/findit_uploads` resets on 15-min sleep/redeploy.
+  2. **OCI Always Free Ampere A1 VM (`2 OCPU / 12 GB RAM / 200 GB Block Disk`, `$0/mo`) + [Dockerfile](Dockerfile) (Recommended for Full AI + Persistent Uploads):** Runs full real CLIP + MiniLM (`1.09 GB` peak fits comfortably in `12 GB`) and persists `UPLOAD_DIR` / `QR_DIR` on block storage with zero sleep.
+  3. **Google Cloud Run Always Free (`2 GiB RAM` container, `~50 active hrs/mo` free):** Runs full real CLIP + MiniLM via [Dockerfile](Dockerfile), scaling to zero when idle *(ephemeral local disk unless paired with Cloudflare R2 / Supabase Storage)*.
+
+### 1. Managed PostgreSQL Setup (Neon Free) & Migrations
+1. Create a free project in Neon and copy its Postgres connection string (`DATABASE_URL=postgresql+psycopg2://USER:PASSWORD@HOST/DB_NAME?sslmode=require`).
+2. Apply Alembic migrations before serving traffic (or let [Dockerfile](Dockerfile) run `alembic upgrade head` automatically at startup):
 ```powershell
 .\.venv\Scripts\python.exe -m alembic -c backend\alembic.ini upgrade head
 ```
 
-### 2. Backend Production Environment Variables (Render)
-Set these in Render Web Service environment settings (never commit `.env` files or real secrets):
+### 2. Backend Production Environment Variables
+Set these securely in your host environment (never commit `.env` files or real secrets):
 
 | Variable | Production Value |
 | :--- | :--- |
@@ -149,56 +163,45 @@ Set these in Render Web Service environment settings (never commit `.env` files 
 | `DEBUG` | `false` |
 | `ENABLE_DOCS` | `false` |
 | `API_V1_PREFIX` | `/api/v1` |
-| `DATABASE_URL` | `postgresql+psycopg2://...` *(Managed PostgreSQL URI)* |
+| `DATABASE_URL` | `postgresql+psycopg2://...` *(Neon Free PostgreSQL URI)* |
 | `JWT_SECRET_KEY` | Random secret >= 32 characters (`python -c "import secrets; print(secrets.token_urlsafe(48))"`) |
 | `CORS_ORIGINS` | `https://your-app.vercel.app` *(exact HTTPS origin, no trailing slash, no `*`)* |
 | `FRONTEND_BASE_URL` | `https://your-app.vercel.app` |
 | `VITE_PUBLIC_APP_URL` | `https://your-app.vercel.app` |
-| `TRUST_PROXY_HEADERS` | `true` *(behind Render's proxy)* |
-| `STORAGE_BACKEND` | `local` *(backed by mounted persistent disk)* |
-| `UPLOAD_DIR` | `/var/data/findit/uploads` |
-| `QR_DIR` | `/var/data/findit/qr_codes` |
-| `FINDIT_MODEL_CACHE_DIR` | `/var/data/findit/hf_cache` |
-| `AI_MODEL_LOADING` | `lazy` *(or `eager` after models are cached on persistent disk)* |
-| `AI_ALLOW_DOWNLOAD` | `true` *(first boot to populate cache, then optionally `false`)* |
+| `TRUST_PROXY_HEADERS` | `true` *(behind reverse proxy)* |
+| `STORAGE_BACKEND` | `local` *(on persistent OCI VM volume)* |
+| `UPLOAD_DIR` | `/data/findit/uploads` *(mounted persistent directory)* |
+| `QR_DIR` | `/data/findit/qr_codes` |
+| `AI_MODEL_LOADING` | `lazy` *(or `eager` since weights are pre-baked in `Dockerfile`)* |
+| `AI_ALLOW_DOWNLOAD` | `false` *(weights already baked into `/app/.cache/huggingface`)* |
 | `FINDIT_DEVICE` | `cpu` |
 
-### 3. Backend Deployment on Render (`render.yaml`)
-- **Minimum Instance Plan:** **Render Standard (2 GB RAM / 1 CPU)** — Free/Starter (`512 MB`) will run out of memory because loading `openai/clip-vit-base-patch32` + `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` alone requires ~`531.5 MB` working set (`593.9 MB` peak) before request/PyTorch activations.
-- **Persistent Disk:** Mount a disk at `/var/data/findit` (`10 GB` recommended) so user uploads, generated QR codes, and HuggingFace model cache (`~1.05 GB`) survive restarts/redeploys.
-- **Build Command:**
-  ```bash
-  python -m pip install --upgrade pip && python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-phase1.txt && python -m pip install -r backend/requirements-phase2.txt
-  ```
-- **Pre-Deploy Command:** `python -m alembic -c backend/alembic.ini upgrade head`
-- **Start Command (1 worker only):**
-  ```bash
-  cd backend && PYTHONPATH=..:. python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
-  ```
-- **Health Check Path:** `/health` (verifies database connectivity and reports `models_available.clip` / `models_available.semantic` without silently falling back to mock scores).
-
-### 4. AI Model Cache Pre-Warming (Render Shell)
-To avoid downloading ~`1.05 GB` of HuggingFace weights on the first user request, run once inside the Render Shell after attaching `/var/data/findit`:
+### 3. Docker Container Run (`--workers 1`)
+Build and run on OCI Always Free VM (with persistent `/data/findit` volume mounted) or Cloud Run (`--memory 2Gi --cpu 1`):
 ```bash
-python scripts/download_models.py --cache-dir /var/data/findit/hf_cache --verify-offline
+docker build -t findit-ai-backend .
+docker run -d --name findit-backend -p 8000:8000 \
+  --env-file .env.prod \
+  -v /data/findit:/data/findit \
+  findit-ai-backend
 ```
+- **Health Check Path:** `GET /health` returns HTTP `200`, verifies PostgreSQL (`SELECT 1`), and reports real `models_available.clip` and `models_available.semantic`.
 
-### 5. Initial Admin & Recovery Point Bootstrap (Production)
-A fresh database starts with `0` recovery points and no admin account. Initialize them safely without hardcoded passwords using environment variables or interactive prompt:
+### 4. Initial Admin & Recovery Point Bootstrap (Production)
+A fresh PostgreSQL database starts with `0` recovery points and no admin account. Initialize them safely without hardcoded passwords:
 ```bash
 export FINDIT_ADMIN_EMAIL="admin@your-domain.com"
 export FINDIT_ADMIN_NAME="Campus Admin"
-# Will prompt securely if FINDIT_ADMIN_PASSWORD is not set:
 python scripts/bootstrap_production.py --recovery-points-json path/to/recovery_points.json
 ```
 
-### 6. Frontend Deployment on Vercel (`frontend/vercel.json`)
+### 5. Frontend Deployment on Vercel Hobby (`frontend/vercel.json`)
 - Connect GitHub repository `https://github.com/AmulothuHarshitha/fiindit`.
-- Set **Root Directory** to `frontend`.
+- Select the **Hobby** plan (`$0/mo`, non-commercial/hackathon projects) and set **Root Directory** to `frontend`.
 - **Framework Preset:** Vite | **Build Command:** `npm run build` | **Output Directory:** `dist`.
-- [frontend/vercel.json](frontend/vercel.json) rewrites all client routes (`/(.*) -> /index.html`) so deep links and scanned QR URLs (`/recovery-points/:id`) load properly.
+- [frontend/vercel.json](frontend/vercel.json) rewrites all client routes (`/(.*) -> /index.html`) so deep links and scanned QR URLs (`/recovery-points/:id`) load cleanly.
 - Set Vercel Environment Variables:
-  - `VITE_API_BASE_URL=https://your-render-backend.onrender.com`
+  - `VITE_API_BASE_URL=https://your-backend-https-domain`
   - `VITE_API_V1_PREFIX=/api/v1`
   - `VITE_PUBLIC_APP_URL=https://your-app.vercel.app`
 
