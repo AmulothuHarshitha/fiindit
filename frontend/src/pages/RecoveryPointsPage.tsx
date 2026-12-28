@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Plus,
   QrCode,
+  XCircle,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { useAuth } from "../context/AuthContext";
@@ -67,10 +68,26 @@ export const RecoveryPointsPage: React.FC = () => {
   const [activeMatchId, setActiveMatchId] = useState<number>(requestedMatchId || 0);
   const [selectedPointId, setSelectedPointId] = useState<string>("");
   const [savingSelection, setSavingSelection] = useState(false);
+  const [respondingProposal, setRespondingProposal] = useState(false);
+  const [showDeclineReason, setShowDeclineReason] = useState(false);
+  const [declineReason, setDeclineReason] = useState("");
   const [confirmingHandover, setConfirmingHandover] = useState(false);
   const [scheduledInput, setScheduledInput] = useState("");
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [chatUnreadByMatch, setChatUnreadByMatch] = useState<Record<number, number>>({});
+
+  // Participant-proposed handover location form (match-scoped, private to Owner & Finder)
+  const [showSuggestForm, setShowSuggestForm] = useState(false);
+  const [customPlaceName, setCustomPlaceName] = useState("");
+  const [customAddress, setCustomAddress] = useState("");
+  const [customLandmark, setCustomLandmark] = useState("");
+  const [customLat, setCustomLat] = useState("");
+  const [customLon, setCustomLon] = useState("");
+  const [customSelectionNotice, setCustomSelectionNotice] = useState<{
+    text: string;
+    key: number;
+  } | null>(null);
+  const [submittingCustom, setSubmittingCustom] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -241,6 +258,111 @@ export const RecoveryPointsPage: React.FC = () => {
       setSelectedPointId("");
     }
     setScheduledInput(toLocalDateTimeInput(ctx?.scheduled_handover_at));
+    setShowSuggestForm(false);
+    setShowDeclineReason(false);
+    setDeclineReason("");
+  };
+
+  const resetCustomProposalForm = () => {
+    setCustomPlaceName("");
+    setCustomAddress("");
+    setCustomLandmark("");
+    setCustomLat("");
+    setCustomLon("");
+    setCustomSelectionNotice(null);
+    setShowSuggestForm(false);
+  };
+
+  const handleCustomAutocompleteSelect = (suggestion: LocationSuggestion) => {
+    const latStr = suggestion.latitude.toFixed(6);
+    const lonStr = suggestion.longitude.toFixed(6);
+    setCustomAddress(suggestion.fullLabel);
+    setCustomPlaceName((prev) => (prev.trim() ? prev : suggestion.placeName));
+    setCustomLat(latStr);
+    setCustomLon(lonStr);
+    setError(null);
+    setCustomSelectionNotice((prev) => ({
+      text: `Selected '${suggestion.placeName}' (${latStr}, ${lonStr}). Map preview and coordinates updated.`,
+      key: (prev?.key ?? 0) + 1,
+    }));
+  };
+
+  const handleProposeCustomLocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeHandover || submittingCustom) return;
+    if (customPlaceName.trim().length < 2) {
+      setError("Please enter a short place name (at least 2 characters).");
+      return;
+    }
+    if (customAddress.trim().length < 2) {
+      setError("Please search and select or enter an address (at least 2 characters).");
+      return;
+    }
+    const coordErr = isValidCoordinatePair(customLat, customLon);
+    if (coordErr) {
+      setError(coordErr);
+      return;
+    }
+
+    setSubmittingCustom(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const updated = await recoveryPointService.proposeLocation(
+        activeHandover.match_id,
+        {
+          place_name: customPlaceName.trim(),
+          address: customAddress.trim(),
+          landmark: customLandmark.trim() || undefined,
+          latitude: Number(customLat),
+          longitude: Number(customLon),
+        }
+      );
+      setHandovers((prev) =>
+        prev.map((h) => (h.match_id === updated.match_id ? updated : h))
+      );
+      setSelectedPointId("");
+      resetCustomProposalForm();
+      setSuccessMsg(
+        `Proposed participant handover location '${updated.custom_handover_proposal?.place_name}' for Match #${updated.match_id}. Waiting for counterparty acceptance.`
+      );
+    } catch (err) {
+      setError(parseApiError(err).message);
+    } finally {
+      setSubmittingCustom(false);
+    }
+  };
+
+  const handleRespondCustomProposal = async (
+    decision: "accept" | "reject",
+    reasonArg?: string
+  ) => {
+    if (!activeHandover || respondingProposal) return;
+    setRespondingProposal(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const finalReason = reasonArg !== undefined ? reasonArg : declineReason;
+      const updated = await recoveryPointService.respondLocationProposal(
+        activeHandover.match_id,
+        decision,
+        decision === "reject" ? finalReason : undefined
+      );
+      setHandovers((prev) =>
+        prev.map((h) => (h.match_id === updated.match_id ? updated : h))
+      );
+      setShowDeclineReason(false);
+      setDeclineReason("");
+      setSuccessMsg(
+        decision === "accept"
+          ? `Handover Location Confirmed for Match #${updated.match_id} at '${updated.custom_handover_proposal?.place_name}'. Both participants have been notified.`
+          : `Declined proposed handover location for Match #${updated.match_id}. Either participant can suggest an alternative location.`
+      );
+    } catch (err) {
+      setError(parseApiError(err).message);
+    } finally {
+      setRespondingProposal(false);
+    }
   };
 
   const handleSelectHandoverPoint = async (pointIdToUse?: number) => {
@@ -521,6 +643,23 @@ export const RecoveryPointsPage: React.FC = () => {
           isApproximate: !savedOk,
         });
       }
+    } else if (
+      activeHandover.custom_handover_proposal &&
+      activeHandover.custom_handover_proposal.status !== "rejected" &&
+      isValidCoordinatePoint(
+        activeHandover.custom_handover_proposal.latitude,
+        activeHandover.custom_handover_proposal.longitude
+      )
+    ) {
+      const customProp = activeHandover.custom_handover_proposal;
+      mapPoints.push({
+        label: `Participant-Proposed Location: ${customProp.place_name}`,
+        locationName: customProp.address,
+        latitude: customProp.latitude,
+        longitude: customProp.longitude,
+        role: "recovery",
+        isApproximate: false,
+      });
     }
   } else {
     points.forEach((pt) => {
@@ -682,12 +821,19 @@ export const RecoveryPointsPage: React.FC = () => {
 
             {/* 3. Selected Recovery / Handover Point */}
             <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-4 text-xs space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-bold text-amber-800">Selected Recovery / Handover Point</p>
-                {activeHandover.selected_recovery_point?.is_synthetic_demo && (
-                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
-                    DEMO DATA
+                {activeHandover.custom_handover_proposal &&
+                !activeHandover.selected_recovery_point ? (
+                  <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">
+                    Participant-Proposed
                   </span>
+                ) : (
+                  activeHandover.selected_recovery_point?.is_synthetic_demo && (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                      DEMO DATA
+                    </span>
+                  )
                 )}
               </div>
               {activeHandover.selected_recovery_point ? (
@@ -758,9 +904,120 @@ export const RecoveryPointsPage: React.FC = () => {
                     )}
                   </div>
                 </>
+              ) : activeHandover.custom_handover_proposal ? (
+                (() => {
+                  const cp = activeHandover.custom_handover_proposal!;
+                  const isRejected = cp.status === "rejected";
+                  const canRespond =
+                    cp.status === "pending" &&
+                    !activeHandover.mutually_agreed &&
+                    Boolean(cp.proposed_by_role) &&
+                    cp.proposed_by_role !== activeHandover.user_role;
+                  return (
+                    <>
+                      <p className="text-sm font-semibold text-[#141236]">{cp.place_name}</p>
+                      <p className="text-slate-700">Address: {cp.address}</p>
+                      {cp.landmark && <p className="text-slate-700">Landmark: {cp.landmark}</p>}
+                      <p className="text-slate-500">
+                        Coordinates: {cp.latitude.toFixed(4)}, {cp.longitude.toFixed(4)}
+                      </p>
+                      {cp.google_maps_url && (
+                        <a
+                          href={cp.google_maps_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6D28D9] hover:underline"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          Open in Google Maps
+                        </a>
+                      )}
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {activeHandover.mutually_agreed && !isRejected ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                            <CheckCircle2 className="h-3 w-3" />
+                            Handover Location Confirmed
+                          </span>
+                        ) : isRejected ? (
+                          <div className="w-full space-y-1 rounded border border-rose-200 bg-rose-50 p-2 text-[11px] text-rose-800">
+                            <p className="font-semibold">
+                              Proposal Declined by{" "}
+                              {cp.rejected_by_role === "owner" ? "Item Owner" : "Finder"}
+                            </p>
+                            {cp.rejection_reason && <p>Reason: {cp.rejection_reason}</p>}
+                            <button
+                              type="button"
+                              onClick={() => setShowSuggestForm(true)}
+                              className="font-semibold text-[#6D28D9] hover:underline"
+                            >
+                              Suggest Alternative Location &rarr;
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="w-full space-y-2">
+                            <span className="inline-block rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-900">
+                              {cp.proposed_by_role === activeHandover.user_role
+                                ? "Proposed by you — awaiting counterparty confirmation"
+                                : `Proposed by ${
+                                    cp.proposed_by_role === "owner" ? "Item Owner" : "Finder"
+                                  } — awaiting your acceptance`}
+                            </span>
+                            {canRespond && (
+                              <div className="space-y-2">
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={respondingProposal}
+                                    onClick={() => void handleRespondCustomProposal("accept")}
+                                    className="btn-primary flex-1 justify-center text-xs"
+                                  >
+                                    <Handshake className="h-4 w-4" />
+                                    {respondingProposal ? "Saving..." : "Accept Proposed Location"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={respondingProposal}
+                                    onClick={() => setShowDeclineReason((prev) => !prev)}
+                                    className="btn-secondary px-3 py-1.5 text-xs text-rose-700 border-rose-200 hover:bg-rose-50"
+                                  >
+                                    <XCircle className="h-3.5 w-3.5" />
+                                    Decline
+                                  </button>
+                                </div>
+                                {showDeclineReason && (
+                                  <div className="space-y-1.5">
+                                    <input
+                                      type="text"
+                                      aria-label="Decline proposal reason"
+                                      placeholder="Optional reason (e.g. Too far, suggest main gate)"
+                                      value={declineReason}
+                                      onChange={(e) => setDeclineReason(e.target.value)}
+                                      className="input-field bg-white text-xs"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={respondingProposal}
+                                      onClick={() =>
+                                        void handleRespondCustomProposal("reject", declineReason)
+                                      }
+                                      className="w-full rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                                    >
+                                      Confirm Decline
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()
               ) : (
                 <p className="text-slate-500">
-                  No handover point selected yet. Choose a safe meeting desk below.
+                  No handover point selected yet. Choose an admin Recovery Point or suggest a new
+                  meeting location below.
                 </p>
               )}
             </div>
@@ -784,11 +1041,150 @@ export const RecoveryPointsPage: React.FC = () => {
                     : `Match #${activeHandover.match_id} (${activeHandover.match_status}) is eligible to propose and mutually agree on a handover point; final physical handover confirmation unlocks after ownership verification.`}
                 </p>
               </div>
-              <span className="rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 border border-slate-200">
-                {eligiblePoints.length} Eligible Point
-                {eligiblePoints.length === 1 ? "" : "s"}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 border border-slate-200">
+                  {eligiblePoints.length} Eligible Admin Point
+                  {eligiblePoints.length === 1 ? "" : "s"}
+                </span>
+                {!activeHandover.handover_completed && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSuggestForm((prev) => !prev)}
+                    className={showSuggestForm ? "btn-secondary text-xs" : "btn-primary text-xs"}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {showSuggestForm
+                      ? "Hide Custom Location Form"
+                      : "Suggest New Handover Location"}
+                  </button>
+                )}
+              </div>
             </div>
+
+            {showSuggestForm && !activeHandover.handover_completed && (
+              <form
+                onSubmit={handleProposeCustomLocation}
+                data-testid="participant-handover-proposal-form"
+                className="rounded-xl border border-indigo-200 bg-white p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#141236]">
+                      Suggest New Handover Location (Participant-Proposed &bull; Match #
+                      {activeHandover.match_id} Only)
+                    </h3>
+                    <p className="text-[11px] text-slate-600">
+                      Private to you and your Match #{activeHandover.match_id} counterparty. Does
+                      not add to public Admin Recovery Points and requires mutual agreement before
+                      confirmation.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={resetCustomProposalForm}
+                    className="text-xs font-semibold text-slate-500 hover:underline"
+                  >
+                    Cancel
+                  </button>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    required
+                    aria-label="Suggested handover place name"
+                    placeholder="Place Name (e.g., Tenali Railway Station Entrance)"
+                    className="input-field text-xs"
+                    value={customPlaceName}
+                    onChange={(e) => setCustomPlaceName(e.target.value)}
+                  />
+                  <LocationAutocompleteInput
+                    required
+                    ariaLabel="Suggested handover address search"
+                    placeholder="Search place, college gate, bus stand, or address..."
+                    value={customAddress}
+                    onChange={setCustomAddress}
+                    onSelectSuggestion={handleCustomAutocompleteSelect}
+                  />
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    aria-label="Suggested handover latitude"
+                    placeholder="Latitude (-90 to 90, e.g., 16.2428)"
+                    className="input-field text-xs"
+                    value={customLat}
+                    onChange={(e) => setCustomLat(e.target.value)}
+                  />
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    aria-label="Suggested handover longitude"
+                    placeholder="Longitude (-180 to 180, e.g., 80.6400)"
+                    className="input-field text-xs"
+                    value={customLon}
+                    onChange={(e) => setCustomLon(e.target.value)}
+                  />
+                </div>
+
+                <RecoveryPointLocationPickerMap
+                  latitude={customLat}
+                  longitude={customLon}
+                  externalSelectionNotice={customSelectionNotice}
+                  onCoordinatesChange={(latVal, lonVal) => {
+                    setCustomLat(latVal);
+                    setCustomLon(lonVal);
+                  }}
+                />
+
+                {!isValidCoordinatePair(customLat, customLon) && (
+                  <div
+                    data-testid="participant-proposal-preview"
+                    className="rounded-lg border border-indigo-100 bg-indigo-50/60 p-3 text-xs space-y-1"
+                  >
+                    <p className="font-bold text-indigo-900">
+                      Preview: {customPlaceName.trim() || "Suggested Handover Location"}
+                    </p>
+                    <p className="text-slate-700">
+                      Address: {customAddress.trim() || "Selected coordinates"}
+                    </p>
+                    <p className="font-mono text-[11px] text-slate-600">
+                      Coordinates: {Number(customLat).toFixed(4)}, {Number(customLon).toFixed(4)}
+                    </p>
+                  </div>
+                )}
+
+                <input
+                  type="text"
+                  aria-label="Suggested handover landmark"
+                  placeholder="Optional landmark (e.g., Beside Main Ticket Counter)"
+                  className="input-field text-xs"
+                  value={customLandmark}
+                  onChange={(e) => setCustomLandmark(e.target.value)}
+                />
+
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={resetCustomProposalForm}
+                    className="btn-secondary text-xs"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingCustom}
+                    className="btn-primary text-xs"
+                  >
+                    <Handshake className="h-4 w-4" />
+                    {submittingCustom
+                      ? "Submitting Proposal..."
+                      : "Propose Handover Location"}
+                  </button>
+                </div>
+              </form>
+            )}
 
             {eligiblePoints.length > 0 ? (
               <>
@@ -905,7 +1301,7 @@ export const RecoveryPointsPage: React.FC = () => {
             ) : (
               <AlertBanner
                 variant="warning"
-                message={`No active Recovery Points with valid saved coordinates are currently available for Match #${activeHandover.match_id}. Invalid or default coordinates (such as 0, 0 or 0, 12) cannot be selected until an administrator saves valid coordinates.`}
+                message={`No active admin-managed Recovery Points with valid saved coordinates are currently available for Match #${activeHandover.match_id}. Click "Suggest New Handover Location" above to propose a safe meeting point for this match.`}
               />
             )}
 
@@ -957,7 +1353,8 @@ export const RecoveryPointsPage: React.FC = () => {
             )}
           </div>
 
-          {activeHandover.selected_recovery_point && (
+          {(activeHandover.selected_recovery_point ||
+            activeHandover.custom_handover_proposal) && (
             <div className="space-y-3 rounded-xl border border-slate-200 bg-[#FAF9FE] p-3.5">
               <div className="flex flex-wrap items-end gap-3">
                 <div className="flex-1 min-w-[220px]">
@@ -1002,21 +1399,39 @@ export const RecoveryPointsPage: React.FC = () => {
             </div>
           )}
 
-          {activeHandover.selected_recovery_point && (
+          {(activeHandover.selected_recovery_point ||
+            activeHandover.custom_handover_proposal) && (
             <HandoverCoordinationCard
               userRole={activeHandover.user_role}
               confirming={confirmingHandover}
               onConfirmHandover={handleConfirmActiveHandover}
+              respondingProposal={respondingProposal}
+              onRespondProposal={handleRespondCustomProposal}
               data={{
                 matchId: activeHandover.match_id,
-                pointId: activeHandover.selected_recovery_point.id,
-                pointName: activeHandover.selected_recovery_point.name,
-                pointLocation: activeHandover.selected_recovery_point.location,
-                pointLandmark: activeHandover.selected_recovery_point.landmark,
-                pointLatitude: activeHandover.selected_recovery_point.latitude,
-                pointLongitude: activeHandover.selected_recovery_point.longitude,
-                googleMapsUrl: activeHandover.google_maps_url,
-                isSyntheticDemo: activeHandover.selected_recovery_point.is_synthetic_demo,
+                pointId: activeHandover.selected_recovery_point?.id ?? null,
+                pointName:
+                  activeHandover.selected_recovery_point?.name ||
+                  activeHandover.custom_handover_proposal?.place_name,
+                pointLocation:
+                  activeHandover.selected_recovery_point?.location ||
+                  activeHandover.custom_handover_proposal?.address,
+                pointLandmark:
+                  activeHandover.selected_recovery_point?.landmark ||
+                  activeHandover.custom_handover_proposal?.landmark,
+                pointLatitude:
+                  activeHandover.selected_recovery_point?.latitude ??
+                  activeHandover.custom_handover_proposal?.latitude,
+                pointLongitude:
+                  activeHandover.selected_recovery_point?.longitude ??
+                  activeHandover.custom_handover_proposal?.longitude,
+                googleMapsUrl:
+                  activeHandover.google_maps_url ||
+                  activeHandover.custom_handover_proposal?.google_maps_url,
+                isSyntheticDemo:
+                  activeHandover.selected_recovery_point?.is_synthetic_demo ?? false,
+                handoverLocationSource: activeHandover.handover_location_source,
+                customHandoverProposal: activeHandover.custom_handover_proposal,
                 proposedByRole: activeHandover.proposed_by_role,
                 mutuallyAgreed: activeHandover.mutually_agreed,
                 handoverStatus: activeHandover.handover_status || "proposed",

@@ -298,3 +298,64 @@ def test_chat_blocks_unrelated_users_and_isolates_conversations_across_matches(
     c2 = client.get(f"/api/v1/chat/matches/{match_2}", headers=finder2_h).json()
     assert [m["content"] for m in c1["messages"]] == ["Secret match one message"]
     assert [m["content"] for m in c2["messages"]] == ["Secret match two message"]
+
+
+def test_chat_surfaces_participant_proposed_handover_location(
+    client: TestClient,
+) -> None:
+    owner_h, _ = register_and_login(client, "Custom Chat Owner", "chat_cp_o@example.com")
+    finder_h, _ = register_and_login(client, "Custom Chat Finder", "chat_cp_f@example.com")
+    outsider_h, _ = register_and_login(client, "Custom Chat Stranger", "chat_cp_s@example.com")
+
+    match_id, _, _ = _create_match(client, owner_h, finder_h, tag="cpchat")
+
+    # Propose & accept participant location
+    assert (
+        client.post(
+            f"/api/v1/recovery-points/matches/{match_id}/propose-location",
+            headers=owner_h,
+            json={
+                "place_name": "Campus Bus Shelter",
+                "address": "Vadlamudi Main Stop",
+                "landmark": "Near Entry Arch",
+                "latitude": 16.2345,
+                "longitude": 80.5512,
+            },
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/v1/recovery-points/matches/{match_id}/respond-proposal",
+            headers=finder_h,
+            json={"decision": "accept"},
+        ).status_code
+        == 200
+    )
+
+    conv = client.get(f"/api/v1/chat/matches/{match_id}", headers=finder_h)
+    assert conv.status_code == 200
+    rp_ref = conv.json()["recovery_point"]
+    assert rp_ref is not None
+    assert rp_ref["id"] == 0
+    assert rp_ref["is_participant_proposed"] is True
+    assert rp_ref["mutually_agreed"] is True
+    assert rp_ref["name"] == "Campus Bus Shelter"
+
+    # Participant shares the agreed custom meeting location using consented location message
+    shared = client.post(
+        f"/api/v1/chat/matches/{match_id}/messages",
+        headers=owner_h,
+        json={
+            "message_type": "location",
+            "latitude": rp_ref["latitude"],
+            "longitude": rp_ref["longitude"],
+            "location_label": rp_ref["name"],
+            "location_source": "recovery_point",
+            "explicit_location_consent": True,
+            "content": "Shared agreed meeting point",
+        },
+    )
+    assert shared.status_code == 201
+    assert shared.json()["location_source"] == "recovery_point"
+    assert client.get(f"/api/v1/chat/matches/{match_id}", headers=outsider_h).status_code == 403

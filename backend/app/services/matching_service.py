@@ -648,7 +648,11 @@ def get_match_detail(
             lost_item, found_item, lt_eval, viewer_role=viewer_role
         ),
         handover=recovery_service.build_match_handover_summary(
-            db, match_row, lost_item, found_item
+            db,
+            match_row,
+            lost_item,
+            found_item,
+            include_private_proposal=(is_owner or is_finder),
         ),
         lost_item_preview=_build_lost_item_preview(
             lost_item, settings, include_image_url=(is_owner or is_admin)

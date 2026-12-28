@@ -161,6 +161,31 @@ def get_match_conversation(
             mutually_agreed=bool(
                 match.owner_recovery_agreed and match.finder_recovery_agreed
             ),
+            is_participant_proposed=False,
+        )
+    elif (
+        match.custom_handover_name
+        and match.custom_handover_address
+        and match.custom_handover_status != "rejected"
+        and match.custom_handover_latitude is not None
+        and match.custom_handover_longitude is not None
+    ):
+        rp_ref = ChatRecoveryPointRef(
+            id=0,
+            name=match.custom_handover_name,
+            location=match.custom_handover_address,
+            landmark=match.custom_handover_landmark,
+            latitude=match.custom_handover_latitude,
+            longitude=match.custom_handover_longitude,
+            google_maps_url=recovery_service.build_google_maps_url(
+                match.custom_handover_latitude, match.custom_handover_longitude
+            ),
+            mutually_agreed=bool(
+                match.owner_recovery_agreed
+                and match.finder_recovery_agreed
+                and match.custom_handover_status == "accepted"
+            ),
+            is_participant_proposed=True,
         )
 
     return MatchConversationResponse(

@@ -54,6 +54,8 @@ vi.mock("../services/recoveryPointService", () => ({
     listHandoverContexts: vi.fn().mockResolvedValue([]),
     getMatchHandover: vi.fn().mockRejectedValue(new Error("none")),
     selectHandoverPoint: vi.fn(),
+    proposeLocation: vi.fn(),
+    respondLocationProposal: vi.fn(),
     updateSchedule: vi.fn(),
     confirmHandover: vi.fn(),
     generateQr: vi.fn(),
@@ -2173,6 +2175,226 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
         );
         expect(
           screen.getByText(/Proposed 'Vijayawada Bus Stand Desk' as the safe handover point/i)
+        ).toBeInTheDocument();
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("allows participants to suggest a custom handover location via autocomplete and counterparty to accept it", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => [
+          {
+            place_id: 7771,
+            display_name: "Tenali Railway Station, Tenali, Guntur District, Andhra Pradesh, India",
+            lat: "16.2428",
+            lon: "80.6400",
+            name: "Tenali Railway Station",
+          },
+        ],
+      })
+    );
+
+    const baseMatch4 = {
+      match_id: 4,
+      lost_item_id: 7,
+      lost_item_name: "Laptop Backpack",
+      found_item_id: 8,
+      found_item_name: "Dark Backpack",
+      match_status: "verified",
+      overall_score: 0.84,
+      user_role: "owner",
+      lost_location: {
+        location_name: "Vignan University, Vadlamudi",
+        approximate_latitude: 16.2334,
+        approximate_longitude: 80.5509,
+        is_approximate: false,
+      },
+      found_location: {
+        location_name: "Tenali Bus Stand",
+        approximate_latitude: 16.243,
+        approximate_longitude: 80.641,
+        is_approximate: true,
+      },
+      selected_recovery_point: null,
+      handover_location_source: null,
+      custom_handover_proposal: null,
+      proposed_by_role: null,
+      owner_agreed: false,
+      finder_agreed: false,
+      mutually_agreed: false,
+      handover_status: "not_selected",
+      owner_participant: {
+        role: "owner",
+        role_label: "Item Owner",
+        display_name: "Owner Demo",
+        responsibility: "Receives the item at the agreed handover location",
+        point_agreed: false,
+        handover_confirmed: false,
+      },
+      finder_participant: {
+        role: "finder",
+        role_label: "Finder",
+        display_name: "Finder Demo",
+        responsibility: "Brings the found item to the agreed handover location",
+        point_agreed: false,
+        handover_confirmed: false,
+      },
+      owner_handover_confirmed: false,
+      finder_handover_confirmed: false,
+      handover_completed: false,
+    };
+
+    const pendingCustomCtx = {
+      ...baseMatch4,
+      handover_location_source: "participant_proposed",
+      proposed_by_role: "owner",
+      owner_agreed: true,
+      finder_agreed: false,
+      mutually_agreed: false,
+      handover_status: "proposed",
+      custom_handover_proposal: {
+        place_name: "Tenali Railway Station",
+        address: "Tenali Railway Station, Tenali, Guntur District, Andhra Pradesh, India",
+        landmark: "Main Entrance",
+        latitude: 16.2428,
+        longitude: 80.64,
+        google_maps_url: "https://www.google.com/maps/dir/?api=1&destination=16.2428,80.64",
+        status: "pending",
+        proposed_by_role: "owner",
+        rejected_by_role: null,
+        rejection_reason: null,
+        is_participant_proposed: true,
+      },
+      owner_participant: { ...baseMatch4.owner_participant, point_agreed: true },
+    };
+
+    try {
+      vi.mocked(recoveryPointService.list).mockReset();
+      vi.mocked(recoveryPointService.listHandoverContexts).mockReset();
+      vi.mocked(recoveryPointService.proposeLocation).mockReset();
+      vi.mocked(recoveryPointService.respondLocationProposal).mockReset();
+
+      vi.mocked(recoveryPointService.list).mockResolvedValueOnce([]);
+      vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValueOnce([baseMatch4]);
+      vi.mocked(recoveryPointService.proposeLocation).mockResolvedValueOnce(pendingCustomCtx);
+
+      render(
+        <MemoryRouter initialEntries={["/recovery-points?matchId=4"]}>
+          <AuthProvider>
+            <RecoveryPointsPage />
+          </AuthProvider>
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(
+          screen.getByRole("button", { name: /Suggest New Handover Location/i })
+        ).toBeInTheDocument();
+      });
+
+      await user.click(
+        screen.getByRole("button", { name: /Suggest New Handover Location/i })
+      );
+
+      const addrSearch = screen.getByLabelText("Suggested handover address search");
+      await user.type(addrSearch, "Tenali");
+      await waitFor(() => {
+        expect(
+          screen.getByRole("option", { name: /Tenali Railway Station/i })
+        ).toBeInTheDocument();
+      });
+      await user.click(
+        screen.getByRole("option", { name: /Tenali Railway Station/i })
+      );
+
+      await waitFor(() => {
+        expect(screen.getByLabelText("Suggested handover latitude")).toHaveValue(16.2428);
+        expect(screen.getByLabelText("Suggested handover longitude")).toHaveValue(80.64);
+        expect(screen.getByTestId("participant-proposal-preview")).toBeInTheDocument();
+      });
+
+      await user.type(
+        screen.getByLabelText("Suggested handover landmark"),
+        "Main Entrance"
+      );
+      await user.click(
+        screen.getByRole("button", { name: /Propose Handover Location/i })
+      );
+
+      await waitFor(() => {
+        expect(recoveryPointService.proposeLocation).toHaveBeenCalledWith(4, {
+          place_name: "Tenali Railway Station",
+          address: "Tenali Railway Station, Tenali, Guntur District, Andhra Pradesh, India",
+          landmark: "Main Entrance",
+          latitude: 16.2428,
+          longitude: 80.64,
+        });
+        expect(
+          screen.getByText(/Participant-Proposed Location • Match #4 Only/i)
+        ).toBeInTheDocument();
+      });
+
+      // Finder view: counterparty accepts pending participant proposal -> mutually confirmed + Private QR
+      cleanup();
+      const finderPendingCtx = {
+        ...pendingCustomCtx,
+        user_role: "finder",
+      };
+      const acceptedCtx = {
+        ...finderPendingCtx,
+        finder_agreed: true,
+        mutually_agreed: true,
+        handover_status: "ready_for_handover",
+        custom_handover_proposal: {
+          ...pendingCustomCtx.custom_handover_proposal,
+          status: "accepted",
+        },
+        finder_participant: { ...baseMatch4.finder_participant, point_agreed: true },
+      };
+
+      vi.mocked(recoveryPointService.list).mockResolvedValueOnce([]);
+      vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValueOnce([
+        finderPendingCtx,
+      ]);
+      vi.mocked(recoveryPointService.respondLocationProposal).mockResolvedValueOnce(
+        acceptedCtx
+      );
+
+      render(
+        <MemoryRouter initialEntries={["/recovery-points?matchId=4"]}>
+          <AuthProvider>
+            <RecoveryPointsPage />
+          </AuthProvider>
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(
+          screen.getAllByRole("button", { name: /Accept Proposed Location/i }).length
+        ).toBeGreaterThanOrEqual(1);
+      });
+
+      await user.click(
+        screen.getAllByRole("button", { name: /Accept Proposed Location/i })[0]
+      );
+
+      await waitFor(() => {
+        expect(recoveryPointService.respondLocationProposal).toHaveBeenCalledWith(
+          4,
+          "accept",
+          undefined
+        );
+        expect(
+          screen.getAllByText(/Handover Location Confirmed/i).length
+        ).toBeGreaterThanOrEqual(1);
+        expect(
+          screen.getByText(/Private Match Handover Pass QR \(Match #4 Only\)/i)
         ).toBeInTheDocument();
       });
     } finally {

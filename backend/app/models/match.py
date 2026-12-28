@@ -48,6 +48,30 @@ class Match(Base):
     finder_recovery_agreed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+    custom_handover_name: Mapped[Optional[str]] = mapped_column(
+        String(150), nullable=True
+    )
+    custom_handover_address: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True
+    )
+    custom_handover_landmark: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True
+    )
+    custom_handover_latitude: Mapped[Optional[float]] = mapped_column(
+        Float, nullable=True
+    )
+    custom_handover_longitude: Mapped[Optional[float]] = mapped_column(
+        Float, nullable=True
+    )
+    custom_handover_status: Mapped[Optional[str]] = mapped_column(
+        String(30), nullable=True
+    )
+    custom_handover_rejected_by_user_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    custom_handover_rejection_reason: Mapped[Optional[str]] = mapped_column(
+        String(500), nullable=True
+    )
     owner_handover_confirmed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )

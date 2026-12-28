@@ -2,10 +2,14 @@
 
 import math
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.schemas.match import ApproximateLocationInfo, HandoverParticipantInfo
+from app.schemas.match import (
+    ApproximateLocationInfo,
+    HandoverParticipantInfo,
+    ParticipantHandoverProposalSummary,
+)
 
 
 def _validate_coordinates_pair(lat: float, lon: float) -> None:
@@ -94,6 +98,41 @@ class MatchHandoverScheduleRequest(BaseModel):
     scheduled_handover_at: datetime
 
 
+class ParticipantHandoverProposalRequest(BaseModel):
+    """Private match-scoped handover meeting location proposed by Owner or Finder."""
+
+    place_name: str = Field(..., min_length=2, max_length=150)
+    address: str = Field(..., min_length=2, max_length=255)
+    landmark: Optional[str] = Field(default=None, max_length=255)
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
+    scheduled_handover_at: Optional[datetime] = None
+
+    @model_validator(mode="after")
+    def validate_proposal(self) -> "ParticipantHandoverProposalRequest":
+        self.place_name = self.place_name.strip()
+        self.address = self.address.strip()
+        if self.landmark is not None:
+            self.landmark = self.landmark.strip() or None
+        if len(self.place_name) < 2 or len(self.address) < 2:
+            raise ValueError(
+                "Place name and address must be at least 2 non-whitespace characters."
+            )
+        _validate_coordinates_pair(self.latitude, self.longitude)
+        return self
+
+
+class ParticipantHandoverResponseRequest(BaseModel):
+    decision: Literal["accept", "reject"]
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def clean_reason(self) -> "ParticipantHandoverResponseRequest":
+        if self.reason is not None:
+            self.reason = self.reason.strip() or None
+        return self
+
+
 class MatchHandoverContextResponse(BaseModel):
     """Clearly distinguishes lost location, found location, and selected handover point."""
 
@@ -107,7 +146,9 @@ class MatchHandoverContextResponse(BaseModel):
     user_role: str
     lost_location: ApproximateLocationInfo
     found_location: ApproximateLocationInfo
+    handover_location_source: Optional[str] = None
     selected_recovery_point: Optional[RecoveryPointResponse] = None
+    custom_handover_proposal: Optional[ParticipantHandoverProposalSummary] = None
     google_maps_url: Optional[str] = None
     proposed_by_role: Optional[str] = None
     owner_agreed: bool = False

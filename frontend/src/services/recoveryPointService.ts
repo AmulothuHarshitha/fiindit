@@ -87,6 +87,39 @@ export const recoveryPointService = {
     return res.data;
   },
 
+  async proposeLocation(
+    matchId: number,
+    payload: {
+      place_name: string;
+      address: string;
+      landmark?: string;
+      latitude: number;
+      longitude: number;
+      scheduled_handover_at?: string;
+    }
+  ): Promise<MatchHandoverContext> {
+    const res = await apiClient.post<MatchHandoverContext>(
+      `/recovery-points/matches/${matchId}/propose-location`,
+      payload
+    );
+    return res.data;
+  },
+
+  async respondLocationProposal(
+    matchId: number,
+    decision: "accept" | "reject",
+    reason?: string
+  ): Promise<MatchHandoverContext> {
+    const res = await apiClient.post<MatchHandoverContext>(
+      `/recovery-points/matches/${matchId}/respond-proposal`,
+      {
+        decision,
+        ...(reason?.trim() ? { reason: reason.trim() } : {}),
+      }
+    );
+    return res.data;
+  },
+
   async updateSchedule(
     matchId: number,
     scheduledHandoverAt: string

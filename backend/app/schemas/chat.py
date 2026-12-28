@@ -97,6 +97,7 @@ class ChatRecoveryPointRef(BaseModel):
     longitude: Optional[float] = None
     google_maps_url: Optional[str] = None
     mutually_agreed: bool = False
+    is_participant_proposed: bool = False
 
 
 class ChatMessageResponse(BaseModel):

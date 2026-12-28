@@ -13,13 +13,14 @@ class HandoverNotificationDetails(BaseModel):
     item_name: str
     has_item_image: bool = False
     item_image_url: Optional[str] = None
-    recovery_point_id: int
+    recovery_point_id: Optional[int] = None
     recovery_point_name: str
     address: str
     landmark: str
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     google_maps_url: Optional[str] = None
+    location_source: str = "admin_recovery_point"
     owner_name: str
     owner_role: str = "Item Owner"
     finder_name: str

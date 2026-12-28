@@ -180,6 +180,20 @@ export interface HandoverParticipantInfo {
   handover_confirmed_at?: string | null;
 }
 
+export interface ParticipantHandoverProposalSummary {
+  place_name: string;
+  address: string;
+  landmark?: string | null;
+  latitude: number;
+  longitude: number;
+  google_maps_url?: string | null;
+  status: "pending" | "accepted" | "rejected" | string;
+  proposed_by_role?: string | null;
+  rejected_by_role?: string | null;
+  rejection_reason?: string | null;
+  is_participant_proposed: boolean;
+}
+
 export interface MatchHandoverSummary {
   selected_recovery_point_id?: number | null;
   recovery_point_name?: string | null;
@@ -189,6 +203,8 @@ export interface MatchHandoverSummary {
   recovery_point_longitude?: number | null;
   google_maps_url?: string | null;
   is_synthetic_demo: boolean;
+  handover_location_source?: "admin_recovery_point" | "participant_proposed" | string | null;
+  custom_handover_proposal?: ParticipantHandoverProposalSummary | null;
   proposed_by_role?: string | null;
   owner_agreed: boolean;
   finder_agreed: boolean;
@@ -482,6 +498,8 @@ export interface MatchHandoverContext {
   found_location: ApproximateLocationInfo;
   selected_recovery_point?: RecoveryPoint | null;
   google_maps_url?: string | null;
+  handover_location_source?: "admin_recovery_point" | "participant_proposed" | string | null;
+  custom_handover_proposal?: ParticipantHandoverProposalSummary | null;
   proposed_by_role?: string | null;
   owner_agreed: boolean;
   finder_agreed: boolean;
@@ -577,6 +595,7 @@ export interface ChatRecoveryPointRef {
   longitude?: number | null;
   google_maps_url?: string | null;
   mutually_agreed: boolean;
+  is_participant_proposed?: boolean;
 }
 
 export interface ChatMessage {

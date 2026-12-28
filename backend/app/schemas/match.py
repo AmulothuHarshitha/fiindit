@@ -88,9 +88,26 @@ class HandoverParticipantInfo(BaseModel):
     handover_confirmed_at: Optional[datetime] = None
 
 
+class ParticipantHandoverProposalSummary(BaseModel):
+    """Private match-scoped meeting location proposed by Owner or Finder (distinct from public admin desks)."""
+
+    place_name: str
+    address: str
+    landmark: Optional[str] = None
+    latitude: float
+    longitude: float
+    google_maps_url: Optional[str] = None
+    status: str = "pending"
+    proposed_by_role: Optional[str] = None
+    rejected_by_role: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    is_participant_proposed: bool = True
+
+
 class MatchHandoverSummary(BaseModel):
     """Selected safe handover point, participant responsibilities, and explicit handover status."""
 
+    handover_location_source: Optional[str] = None
     selected_recovery_point_id: Optional[int] = None
     recovery_point_name: Optional[str] = None
     recovery_point_location: Optional[str] = None
@@ -99,6 +116,7 @@ class MatchHandoverSummary(BaseModel):
     recovery_point_longitude: Optional[float] = None
     google_maps_url: Optional[str] = None
     is_synthetic_demo: bool = True
+    custom_handover_proposal: Optional[ParticipantHandoverProposalSummary] = None
     proposed_by_role: Optional[str] = None
     owner_agreed: bool = False
     finder_agreed: bool = False

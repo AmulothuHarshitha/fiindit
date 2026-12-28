@@ -196,15 +196,34 @@ export const ChatLocationSharePanel: React.FC<ChatLocationSharePanelProps> = ({
           {gpsLoading ? "Locating..." : "Use My Current GPS Location"}
         </button>
 
-        {recoveryPoint && (
+        {recoveryPoint && (recoveryPoint.id > 0 || (typeof recoveryPoint.latitude === "number" && typeof recoveryPoint.longitude === "number")) && (
           <button
             type="button"
             disabled={sending}
-            onClick={() => void onShareRecoveryPoint(recoveryPoint.id)}
+            onClick={() => {
+              if (
+                (recoveryPoint.is_participant_proposed || recoveryPoint.id === 0) &&
+                typeof recoveryPoint.latitude === "number" &&
+                typeof recoveryPoint.longitude === "number"
+              ) {
+                void onShareLocation({
+                  latitude: recoveryPoint.latitude,
+                  longitude: recoveryPoint.longitude,
+                  location_label: `${recoveryPoint.name} (${recoveryPoint.location})`,
+                  location_source: "recovery_point",
+                  explicit_location_consent: true,
+                  content: `Shared agreed handover meeting location: ${recoveryPoint.name} — ${recoveryPoint.location}`,
+                });
+                return;
+              }
+              void onShareRecoveryPoint(recoveryPoint.id);
+            }}
             className="btn-secondary text-xs"
           >
             <Navigation className="h-3.5 w-3.5 text-[#10B981]" />
-            Send Agreed Recovery Point Map Link
+            {recoveryPoint.is_participant_proposed
+              ? "Send Agreed Meeting Location Map Link"
+              : "Send Agreed Recovery Point Map Link"}
           </button>
         )}
       </div>

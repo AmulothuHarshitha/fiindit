@@ -22,12 +22,15 @@ from app.schemas.match import (
     HandoverParticipantInfo,
     MatchHandoverSummary,
     MatchStatus,
+    ParticipantHandoverProposalSummary,
 )
 from app.schemas.notification import HandoverNotificationDetails
 from app.schemas.recovery_point import (
     MatchHandoverContextResponse,
     MatchHandoverScheduleRequest,
     MatchRecoverySelectionRequest,
+    ParticipantHandoverProposalRequest,
+    ParticipantHandoverResponseRequest,
     QRCodeGenerateResponse,
     RecoveryPointCreateRequest,
     RecoveryPointResponse,
@@ -189,14 +192,93 @@ def to_recovery_point_response(
     return res
 
 
+def _build_custom_handover_proposal(
+    match: Match, lost_item: Item, found_item: Item
+) -> Optional[ParticipantHandoverProposalSummary]:
+    if not match.custom_handover_name or not match.custom_handover_address:
+        return None
+    if match.custom_handover_latitude is None or match.custom_handover_longitude is None:
+        return None
+    proposed_role: Optional[str] = None
+    if match.recovery_proposed_by_user_id == lost_item.owner_id:
+        proposed_role = "owner"
+    elif match.recovery_proposed_by_user_id == found_item.owner_id:
+        proposed_role = "finder"
+    rejected_role: Optional[str] = None
+    if match.custom_handover_rejected_by_user_id == lost_item.owner_id:
+        rejected_role = "owner"
+    elif match.custom_handover_rejected_by_user_id == found_item.owner_id:
+        rejected_role = "finder"
+    return ParticipantHandoverProposalSummary(
+        place_name=match.custom_handover_name,
+        address=match.custom_handover_address,
+        landmark=match.custom_handover_landmark,
+        latitude=match.custom_handover_latitude,
+        longitude=match.custom_handover_longitude,
+        google_maps_url=build_google_maps_url(
+            match.custom_handover_latitude, match.custom_handover_longitude
+        ),
+        status=match.custom_handover_status or "pending",
+        proposed_by_role=proposed_role,
+        rejected_by_role=rejected_role,
+        rejection_reason=match.custom_handover_rejection_reason,
+        is_participant_proposed=True,
+    )
+
+
+def _resolve_active_handover_location_tuple(match: Match) -> Optional[tuple]:
+    """Return (rp_id_or_None, name, address, landmark, lat, lon, is_demo, source) for active location."""
+    if match.selected_recovery_point is not None:
+        rp = match.selected_recovery_point
+        return (
+            rp.id,
+            rp.name,
+            rp.location,
+            _resolve_landmark(rp),
+            rp.latitude,
+            rp.longitude,
+            rp.is_synthetic_demo,
+            "admin_recovery_point",
+        )
+    if (
+        match.custom_handover_name
+        and match.custom_handover_address
+        and match.custom_handover_status != "rejected"
+    ):
+        return (
+            None,
+            match.custom_handover_name,
+            match.custom_handover_address,
+            (match.custom_handover_landmark or match.custom_handover_address).strip(),
+            match.custom_handover_latitude,
+            match.custom_handover_longitude,
+            False,
+            "participant_proposed",
+        )
+    return None
+
+
+def _is_handover_mutually_agreed(match: Match) -> bool:
+    if not (match.owner_recovery_agreed and match.finder_recovery_agreed):
+        return False
+    if match.selected_recovery_point_id is not None:
+        return True
+    return bool(
+        match.custom_handover_name is not None
+        and match.custom_handover_status == "accepted"
+    )
+
+
 def _compute_handover_status(match: Match) -> str:
-    if match.selected_recovery_point_id is None:
+    if match.selected_recovery_point_id is None and not match.custom_handover_name:
         return "not_selected"
+    if match.selected_recovery_point_id is None and match.custom_handover_status == "rejected":
+        return "proposal_rejected"
     if match.owner_handover_confirmed and match.finder_handover_confirmed:
         return "completed"
     if match.owner_handover_confirmed or match.finder_handover_confirmed:
         return "partially_confirmed"
-    if match.owner_recovery_agreed and match.finder_recovery_agreed:
+    if _is_handover_mutually_agreed(match):
         return "ready_for_handover"
     return "proposed"
 
@@ -252,17 +334,39 @@ def _send_confirmed_handover_notifications(
     match: Match,
     lost_item: Item,
     found_item: Item,
-    point: RecoveryPoint,
+    point: Optional[RecoveryPoint],
     owner_info: HandoverParticipantInfo,
     finder_info: HandoverParticipantInfo,
     settings: Settings,
     notification_type: str = "handover_location_confirmed",
 ) -> None:
     """Create personalized in-app notifications with exact handover details for both Owner and Finder."""
-    landmark = _resolve_landmark(point)
-    maps_url = build_google_maps_url(point.latitude, point.longitude)
-    notif_lat = point.latitude if maps_url else None
-    notif_lon = point.longitude if maps_url else None
+    if point is not None:
+        rp_id: Optional[int] = point.id
+        loc_name = point.name
+        loc_address = point.location
+        landmark = _resolve_landmark(point)
+        loc_lat = point.latitude
+        loc_lon = point.longitude
+        is_demo = point.is_synthetic_demo
+        loc_source = "admin_recovery_point"
+        source_tag = ""
+        event_ref = f"rp{point.id}"
+    else:
+        rp_id = None
+        loc_name = match.custom_handover_name or "Agreed Handover Location"
+        loc_address = match.custom_handover_address or ""
+        landmark = (match.custom_handover_landmark or loc_address).strip()
+        loc_lat = match.custom_handover_latitude
+        loc_lon = match.custom_handover_longitude
+        is_demo = False
+        loc_source = "participant_proposed"
+        source_tag = " (Participant-Proposed Location)"
+        event_ref = "custom"
+
+    maps_url = build_google_maps_url(loc_lat, loc_lon)
+    notif_lat = loc_lat if maps_url else None
+    notif_lon = loc_lon if maps_url else None
     schedule_confirmed = bool(
         match.scheduled_handover_at is not None
         and match.owner_schedule_agreed
@@ -278,7 +382,6 @@ def _send_confirmed_handover_notifications(
     )
 
     sched_key = confirmed_dt.isoformat() if confirmed_dt else "unscheduled"
-    # Count previous transitions for this user/match to allow legitimate point changes while preventing duplicate calls on the same transition
     owner_prev_count = int(
         db.scalar(
             select(func.count(Notification.id)).where(
@@ -308,15 +411,15 @@ def _send_confirmed_handover_notifications(
 
     owner_msg = (
         "Your item recovery handover location is confirmed. Please visit:\n\n"
-        f"📍 {point.name}\n"
-        f"Address: {point.location}\n"
+        f"📍 {loc_name}{source_tag}\n"
+        f"Address: {loc_address}\n"
         f"Landmark: {landmark}\n\n"
         f"{nav_line}"
     )
     finder_msg = (
         "Your handover location is confirmed. Please bring the found item to:\n\n"
-        f"📍 {point.name}\n"
-        f"Address: {point.location}\n"
+        f"📍 {loc_name}{source_tag}\n"
+        f"Address: {loc_address}\n"
         f"Landmark: {landmark}\n\n"
         f"{nav_line}"
     )
@@ -327,13 +430,14 @@ def _send_confirmed_handover_notifications(
         item_name=lost_item.item_name,
         has_item_image=bool(lost_item.image_path),
         item_image_url=item_service.build_versioned_image_url(lost_item, settings),
-        recovery_point_id=point.id,
-        recovery_point_name=point.name,
-        address=point.location,
+        recovery_point_id=rp_id,
+        recovery_point_name=loc_name,
+        address=loc_address,
         landmark=landmark,
         latitude=notif_lat,
         longitude=notif_lon,
         google_maps_url=maps_url,
+        location_source=loc_source,
         owner_name=owner_info.display_name,
         owner_role=owner_info.role_label,
         finder_name=finder_info.display_name,
@@ -341,7 +445,7 @@ def _send_confirmed_handover_notifications(
         recipient_role="owner",
         handover_scheduled_at=confirmed_dt,
         schedule_confirmed=schedule_confirmed,
-        is_synthetic_demo=point.is_synthetic_demo,
+        is_synthetic_demo=is_demo,
     ).model_dump(mode="json")
 
     finder_extra = HandoverNotificationDetails(
@@ -350,13 +454,14 @@ def _send_confirmed_handover_notifications(
         item_name=found_item.item_name,
         has_item_image=bool(found_item.image_path),
         item_image_url=item_service.build_versioned_image_url(found_item, settings),
-        recovery_point_id=point.id,
-        recovery_point_name=point.name,
-        address=point.location,
+        recovery_point_id=rp_id,
+        recovery_point_name=loc_name,
+        address=loc_address,
         landmark=landmark,
         latitude=notif_lat,
         longitude=notif_lon,
         google_maps_url=maps_url,
+        location_source=loc_source,
         owner_name=owner_info.display_name,
         owner_role=owner_info.role_label,
         finder_name=finder_info.display_name,
@@ -364,7 +469,7 @@ def _send_confirmed_handover_notifications(
         recipient_role="finder",
         handover_scheduled_at=confirmed_dt,
         schedule_confirmed=schedule_confirmed,
-        is_synthetic_demo=point.is_synthetic_demo,
+        is_synthetic_demo=is_demo,
     ).model_dump(mode="json")
 
     notification_service.create_notification(
@@ -376,7 +481,7 @@ def _send_confirmed_handover_notifications(
         related_item_id=lost_item.id,
         related_match_id=match.id,
         extra_data=owner_extra,
-        event_key=f"{notification_type}:m{match.id}:u{lost_item.owner_id}:rp{point.id}:s{sched_key}:n{owner_prev_count}",
+        event_key=f"{notification_type}:m{match.id}:u{lost_item.owner_id}:{event_ref}:s{sched_key}:n{owner_prev_count}",
     )
     if found_item.owner_id != lost_item.owner_id:
         notification_service.create_notification(
@@ -388,14 +493,23 @@ def _send_confirmed_handover_notifications(
             related_item_id=found_item.id,
             related_match_id=match.id,
             extra_data=finder_extra,
-            event_key=f"{notification_type}:m{match.id}:u{found_item.owner_id}:rp{point.id}:s{sched_key}:n{finder_prev_count}",
+            event_key=f"{notification_type}:m{match.id}:u{found_item.owner_id}:{event_ref}:s{sched_key}:n{finder_prev_count}",
         )
 
 
 def build_match_handover_summary(
-    db: Session, match: Match, lost_item: Item, found_item: Item
+    db: Session,
+    match: Match,
+    lost_item: Item,
+    found_item: Item,
+    include_private_proposal: bool = True,
 ) -> Optional[MatchHandoverSummary]:
-    if match.selected_recovery_point is None:
+    custom_proposal = (
+        _build_custom_handover_proposal(match, lost_item, found_item)
+        if include_private_proposal
+        else None
+    )
+    if match.selected_recovery_point is None and custom_proposal is None:
         return None
     rp = match.selected_recovery_point
     proposed_role: Optional[str] = None
@@ -416,21 +530,58 @@ def build_match_handover_summary(
         and match.owner_schedule_agreed
         and match.finder_schedule_agreed
     )
+    mutually_agreed = _is_handover_mutually_agreed(match)
+
+    if rp is not None:
+        return MatchHandoverSummary(
+            handover_location_source="admin_recovery_point",
+            selected_recovery_point_id=rp.id,
+            recovery_point_name=rp.name,
+            recovery_point_location=rp.location,
+            recovery_point_landmark=_resolve_landmark(rp),
+            recovery_point_latitude=rp.latitude,
+            recovery_point_longitude=rp.longitude,
+            google_maps_url=build_google_maps_url(rp.latitude, rp.longitude),
+            is_synthetic_demo=rp.is_synthetic_demo,
+            custom_handover_proposal=None,
+            proposed_by_role=proposed_role,
+            owner_agreed=bool(match.owner_recovery_agreed),
+            finder_agreed=bool(match.finder_recovery_agreed),
+            mutually_agreed=mutually_agreed,
+            scheduled_handover_at=_ensure_utc(match.scheduled_handover_at),
+            schedule_proposed_by_role=sched_role,
+            owner_schedule_agreed=bool(match.owner_schedule_agreed),
+            finder_schedule_agreed=bool(match.finder_schedule_agreed),
+            schedule_confirmed=sched_confirmed,
+            handover_status=_compute_handover_status(match),
+            owner_participant=owner_info,
+            finder_participant=finder_info,
+            owner_handover_confirmed=bool(match.owner_handover_confirmed),
+            finder_handover_confirmed=bool(match.finder_handover_confirmed),
+            owner_handover_confirmed_at=_ensure_utc(match.owner_handover_confirmed_at),
+            finder_handover_confirmed_at=_ensure_utc(match.finder_handover_confirmed_at),
+            handover_completed=bool(
+                match.owner_handover_confirmed and match.finder_handover_confirmed
+            ),
+        )
+
+    assert custom_proposal is not None
+    is_rejected = custom_proposal.status == "rejected"
     return MatchHandoverSummary(
-        selected_recovery_point_id=rp.id,
-        recovery_point_name=rp.name,
-        recovery_point_location=rp.location,
-        recovery_point_landmark=_resolve_landmark(rp),
-        recovery_point_latitude=rp.latitude,
-        recovery_point_longitude=rp.longitude,
-        google_maps_url=build_google_maps_url(rp.latitude, rp.longitude),
-        is_synthetic_demo=rp.is_synthetic_demo,
+        handover_location_source="participant_proposed",
+        selected_recovery_point_id=None,
+        recovery_point_name=None if is_rejected else custom_proposal.place_name,
+        recovery_point_location=None if is_rejected else custom_proposal.address,
+        recovery_point_landmark=None if is_rejected else custom_proposal.landmark,
+        recovery_point_latitude=None if is_rejected else custom_proposal.latitude,
+        recovery_point_longitude=None if is_rejected else custom_proposal.longitude,
+        google_maps_url=None if is_rejected else custom_proposal.google_maps_url,
+        is_synthetic_demo=False,
+        custom_handover_proposal=custom_proposal,
         proposed_by_role=proposed_role,
         owner_agreed=bool(match.owner_recovery_agreed),
         finder_agreed=bool(match.finder_recovery_agreed),
-        mutually_agreed=bool(
-            match.owner_recovery_agreed and match.finder_recovery_agreed
-        ),
+        mutually_agreed=mutually_agreed,
         scheduled_handover_at=_ensure_utc(match.scheduled_handover_at),
         schedule_proposed_by_role=sched_role,
         owner_schedule_agreed=bool(match.owner_schedule_agreed),
@@ -502,6 +653,26 @@ def _to_handover_context_response(
         if match.selected_recovery_point is not None
         else None
     )
+    # Participant-proposed locations are private to the two participants of this match only.
+    custom_proposal = (
+        _build_custom_handover_proposal(match, lost_item, found_item)
+        if (is_owner or is_finder) and selected_rp is None
+        else None
+    )
+    handover_source: Optional[str] = (
+        "admin_recovery_point"
+        if selected_rp is not None
+        else ("participant_proposed" if custom_proposal is not None else None)
+    )
+    maps_url = (
+        build_google_maps_url(selected_rp.latitude, selected_rp.longitude)
+        if selected_rp is not None
+        else (
+            custom_proposal.google_maps_url
+            if custom_proposal is not None and custom_proposal.status != "rejected"
+            else None
+        )
+    )
     proposed_role: Optional[str] = None
     if match.recovery_proposed_by_user_id == lost_item.owner_id:
         proposed_role = "owner"
@@ -531,20 +702,14 @@ def _to_handover_context_response(
         user_role=user_role,
         lost_location=lost_loc,
         found_location=found_loc,
+        handover_location_source=handover_source,
         selected_recovery_point=selected_rp,
-        google_maps_url=(
-            build_google_maps_url(selected_rp.latitude, selected_rp.longitude)
-            if selected_rp is not None
-            else None
-        ),
+        custom_handover_proposal=custom_proposal,
+        google_maps_url=maps_url,
         proposed_by_role=proposed_role,
         owner_agreed=bool(match.owner_recovery_agreed),
         finder_agreed=bool(match.finder_recovery_agreed),
-        mutually_agreed=bool(
-            selected_rp is not None
-            and match.owner_recovery_agreed
-            and match.finder_recovery_agreed
-        ),
+        mutually_agreed=_is_handover_mutually_agreed(match),
         scheduled_handover_at=_ensure_utc(match.scheduled_handover_at),
         schedule_proposed_by_role=sched_role,
         owner_schedule_agreed=bool(match.owner_schedule_agreed),
@@ -724,6 +889,14 @@ def select_match_recovery_point(
     is_same_selection = match.selected_recovery_point_id == point.id
     if not is_same_selection:
         match.selected_recovery_point_id = point.id
+        match.custom_handover_name = None
+        match.custom_handover_address = None
+        match.custom_handover_landmark = None
+        match.custom_handover_latitude = None
+        match.custom_handover_longitude = None
+        match.custom_handover_status = None
+        match.custom_handover_rejected_by_user_id = None
+        match.custom_handover_rejection_reason = None
         match.recovery_proposed_by_user_id = current_user.id
         match.owner_recovery_agreed = is_owner
         match.finder_recovery_agreed = is_finder
@@ -839,6 +1012,242 @@ def select_match_recovery_point(
     )
 
 
+def propose_participant_handover_location(
+    db: Session,
+    match_id: int,
+    current_user: User,
+    payload: ParticipantHandoverProposalRequest,
+    settings: Settings,
+) -> MatchHandoverContextResponse:
+    """Allow ONLY the match Owner or Finder to propose a new match-scoped handover location."""
+    match = db.get(Match, match_id)
+    if match is None:
+        raise AppHTTPException(
+            status_code=404,
+            error_code="MATCH_NOT_FOUND",
+            message="Match record not found.",
+        )
+
+    lost_item = db.get(Item, match.lost_item_id)
+    found_item = db.get(Item, match.found_item_id)
+    if lost_item is None or found_item is None:
+        raise AppHTTPException(
+            status_code=404,
+            error_code="ITEM_NOT_FOUND",
+            message="Associated item report not found.",
+        )
+
+    is_owner = lost_item.owner_id == current_user.id
+    is_finder = found_item.owner_id == current_user.id
+    if not is_owner and not is_finder:
+        raise AppHTTPException(
+            status_code=403,
+            error_code="PERMISSION_DENIED",
+            message="Only the lost-item owner or found-item finder of this match can propose a private handover location.",
+        )
+
+    if match.status in {MatchStatus.REJECTED.value, MatchStatus.MANUAL_REJECTED.value}:
+        raise AppHTTPException(
+            status_code=409,
+            error_code="MATCH_REJECTED",
+            message="Cannot propose a handover location for a rejected match.",
+        )
+
+    if match.owner_handover_confirmed and match.finder_handover_confirmed:
+        raise AppHTTPException(
+            status_code=409,
+            error_code="HANDOVER_ALREADY_COMPLETED",
+            message="Handover has already been completed and confirmed by both participants.",
+        )
+
+    match.selected_recovery_point_id = None
+    match.custom_handover_name = payload.place_name
+    match.custom_handover_address = payload.address
+    match.custom_handover_landmark = payload.landmark
+    match.custom_handover_latitude = payload.latitude
+    match.custom_handover_longitude = payload.longitude
+    match.custom_handover_status = "pending"
+    match.custom_handover_rejected_by_user_id = None
+    match.custom_handover_rejection_reason = None
+    match.recovery_proposed_by_user_id = current_user.id
+    match.owner_recovery_agreed = is_owner
+    match.finder_recovery_agreed = is_finder
+    match.owner_handover_confirmed = False
+    match.finder_handover_confirmed = False
+    match.owner_handover_confirmed_at = None
+    match.finder_handover_confirmed_at = None
+
+    if payload.scheduled_handover_at is not None:
+        new_dt = _ensure_utc(payload.scheduled_handover_at)
+        match.scheduled_handover_at = new_dt
+        match.schedule_proposed_by_user_id = current_user.id
+        match.owner_schedule_agreed = is_owner
+        match.finder_schedule_agreed = is_finder
+
+    db.add(match)
+    db.commit()
+    db.refresh(match)
+
+    realtime_broker.publish_handover_update(
+        match_id=match.id,
+        participant_user_ids=[lost_item.owner_id, found_item.owner_id],
+        action="participant_location_proposed",
+    )
+
+    other_user_id = found_item.owner_id if is_owner else lost_item.owner_id
+    if other_user_id != current_user.id:
+        proposer = "Item Owner" if is_owner else "Finder"
+        notification_service.create_notification(
+            db=db,
+            user_id=other_user_id,
+            title=f"New Handover Location Proposed — Match #{match.id}",
+            message=(
+                f"The {proposer} proposed '{match.custom_handover_name}' "
+                f"({match.custom_handover_address}) as a participant-proposed meeting location "
+                f"for Match #{match.id}. Open Recovery Points to accept, reject, or suggest an alternative."
+            ),
+            notification_type="recovery_updated",
+            related_match_id=match.id,
+        )
+
+    return _to_handover_context_response(
+        db=db,
+        match=match,
+        lost_item=lost_item,
+        found_item=found_item,
+        current_user=current_user,
+        settings=settings,
+    )
+
+
+def respond_participant_handover_proposal(
+    db: Session,
+    match_id: int,
+    current_user: User,
+    payload: ParticipantHandoverResponseRequest,
+    settings: Settings,
+) -> MatchHandoverContextResponse:
+    """Allow ONLY the counterparty participant of the match to explicitly accept or reject a proposed handover location."""
+    match = db.get(Match, match_id)
+    if match is None:
+        raise AppHTTPException(
+            status_code=404,
+            error_code="MATCH_NOT_FOUND",
+            message="Match record not found.",
+        )
+
+    lost_item = db.get(Item, match.lost_item_id)
+    found_item = db.get(Item, match.found_item_id)
+    if lost_item is None or found_item is None:
+        raise AppHTTPException(
+            status_code=404,
+            error_code="ITEM_NOT_FOUND",
+            message="Associated item report not found.",
+        )
+
+    is_owner = lost_item.owner_id == current_user.id
+    is_finder = found_item.owner_id == current_user.id
+    if not is_owner and not is_finder:
+        raise AppHTTPException(
+            status_code=403,
+            error_code="PERMISSION_DENIED",
+            message="Only the lost-item owner or found-item finder of this match can respond to private handover proposals.",
+        )
+
+    if match.owner_handover_confirmed and match.finder_handover_confirmed:
+        raise AppHTTPException(
+            status_code=409,
+            error_code="HANDOVER_ALREADY_COMPLETED",
+            message="Handover has already been completed.",
+        )
+
+    if (
+        match.selected_recovery_point_id is not None
+        or not match.custom_handover_name
+        or match.custom_handover_status != "pending"
+    ):
+        raise AppHTTPException(
+            status_code=409,
+            error_code="NO_PENDING_PROPOSAL",
+            message="There is no pending participant-proposed handover location to respond to.",
+        )
+
+    if match.recovery_proposed_by_user_id == current_user.id:
+        raise AppHTTPException(
+            status_code=409,
+            error_code="COUNTERPARTY_RESPONSE_REQUIRED",
+            message="Waiting for the other match participant to explicitly accept or reject your proposal.",
+        )
+
+    other_user_id = found_item.owner_id if is_owner else lost_item.owner_id
+    responder = "Item Owner" if is_owner else "Finder"
+
+    if payload.decision == "accept":
+        match.owner_recovery_agreed = True
+        match.finder_recovery_agreed = True
+        match.custom_handover_status = "accepted"
+        match.custom_handover_rejected_by_user_id = None
+        match.custom_handover_rejection_reason = None
+        db.add(match)
+        db.commit()
+        db.refresh(match)
+
+        realtime_broker.publish_handover_update(
+            match_id=match.id,
+            participant_user_ids=[lost_item.owner_id, found_item.owner_id],
+            action="participant_location_accepted",
+        )
+        owner_info, finder_info = _build_participants(db, match, lost_item, found_item)
+        _send_confirmed_handover_notifications(
+            db=db,
+            match=match,
+            lost_item=lost_item,
+            found_item=found_item,
+            point=None,
+            owner_info=owner_info,
+            finder_info=finder_info,
+            settings=settings,
+            notification_type="handover_location_confirmed",
+        )
+    else:
+        match.owner_recovery_agreed = False
+        match.finder_recovery_agreed = False
+        match.custom_handover_status = "rejected"
+        match.custom_handover_rejected_by_user_id = current_user.id
+        match.custom_handover_rejection_reason = payload.reason
+        db.add(match)
+        db.commit()
+        db.refresh(match)
+
+        realtime_broker.publish_handover_update(
+            match_id=match.id,
+            participant_user_ids=[lost_item.owner_id, found_item.owner_id],
+            action="participant_location_rejected",
+        )
+        if other_user_id != current_user.id:
+            reason_suffix = f" Reason: {payload.reason}" if payload.reason else ""
+            notification_service.create_notification(
+                db=db,
+                user_id=other_user_id,
+                title=f"Handover Location Declined — Match #{match.id}",
+                message=(
+                    f"The {responder} declined the proposed meeting location '{match.custom_handover_name}' "
+                    f"({match.custom_handover_address}).{reason_suffix} You can propose an alternative location."
+                ),
+                notification_type="recovery_updated",
+                related_match_id=match.id,
+            )
+
+    return _to_handover_context_response(
+        db=db,
+        match=match,
+        lost_item=lost_item,
+        found_item=found_item,
+        current_user=current_user,
+        settings=settings,
+    )
+
+
 def propose_or_confirm_schedule(
     db: Session,
     match_id: int,
@@ -873,11 +1282,12 @@ def propose_or_confirm_schedule(
             message="Only the lost-item owner or found-item finder can coordinate handover schedule.",
         )
 
-    if match.selected_recovery_point is None:
+    active_loc = _resolve_active_handover_location_tuple(match)
+    if active_loc is None:
         raise AppHTTPException(
             status_code=409,
             error_code="HANDOVER_POINT_NOT_SELECTED",
-            message="Select a handover recovery point before scheduling a handover time.",
+            message="Select or propose a handover location before scheduling a handover time.",
         )
 
     if match.owner_handover_confirmed and match.finder_handover_confirmed:
@@ -917,9 +1327,8 @@ def propose_or_confirm_schedule(
     )
 
     point = match.selected_recovery_point
-    mutually_agreed_point = bool(
-        match.owner_recovery_agreed and match.finder_recovery_agreed
-    )
+    loc_label = active_loc[1]
+    mutually_agreed_point = _is_handover_mutually_agreed(match)
     schedule_confirmed = bool(
         match.scheduled_handover_at is not None
         and match.owner_schedule_agreed
@@ -948,7 +1357,7 @@ def propose_or_confirm_schedule(
             user_id=other_user_id,
             title=f"Handover Schedule Proposed — Match #{match.id}",
             message=(
-                f"The {proposer} proposed a handover schedule change at {point.name}. "
+                f"The {proposer} proposed a handover schedule change at {loc_label}. "
                 "Please review and confirm — unconfirmed dates are not yet final."
             ),
             notification_type="recovery_updated",
@@ -1018,15 +1427,11 @@ def confirm_match_handover(
             ),
         )
 
-    if (
-        match.selected_recovery_point_id is None
-        or not match.owner_recovery_agreed
-        or not match.finder_recovery_agreed
-    ):
+    if not _is_handover_mutually_agreed(match):
         raise AppHTTPException(
             status_code=409,
             error_code="HANDOVER_POINT_NOT_AGREED",
-            message="Both Finder and Item Owner must mutually agree on a handover point before confirming handover.",
+            message="Both Finder and Item Owner must mutually agree on a handover location before confirming handover.",
         )
 
     now = datetime.now(timezone.utc)
@@ -1056,8 +1461,8 @@ def confirm_match_handover(
         action="handover_confirmed",
     )
 
-    point = match.selected_recovery_point
-    point_label = point.name if point else "the agreed recovery point"
+    active_loc = _resolve_active_handover_location_tuple(match)
+    point_label = active_loc[1] if active_loc else "the agreed handover location"
     other_user_id = found_item.owner_id if is_owner else lost_item.owner_id
     if other_user_id != current_user.id:
         if completed:

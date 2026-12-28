@@ -14,6 +14,8 @@ from app.schemas.recovery_point import (
     MatchHandoverContextResponse,
     MatchHandoverScheduleRequest,
     MatchRecoverySelectionRequest,
+    ParticipantHandoverProposalRequest,
+    ParticipantHandoverResponseRequest,
     QRCodeGenerateResponse,
     RecoveryPointCreateRequest,
     RecoveryPointResponse,
@@ -92,6 +94,48 @@ def select_match_handover_point(
     settings: Settings = Depends(get_settings),
 ) -> MatchHandoverContextResponse:
     return recovery_service.select_match_recovery_point(
+        db=db,
+        match_id=match_id,
+        current_user=current_user,
+        payload=payload,
+        settings=settings,
+    )
+
+
+@router.post(
+    "/matches/{match_id}/propose-location",
+    response_model=MatchHandoverContextResponse,
+    summary="Propose a private match-scoped handover location using validated OpenStreetMap coordinates (owner or finder only)",
+)
+def propose_participant_location(
+    match_id: int,
+    payload: ParticipantHandoverProposalRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> MatchHandoverContextResponse:
+    return recovery_service.propose_participant_handover_location(
+        db=db,
+        match_id=match_id,
+        current_user=current_user,
+        payload=payload,
+        settings=settings,
+    )
+
+
+@router.post(
+    "/matches/{match_id}/respond-proposal",
+    response_model=MatchHandoverContextResponse,
+    summary="Explicitly accept or reject a counterparty-proposed handover location (owner or finder only)",
+)
+def respond_participant_location(
+    match_id: int,
+    payload: ParticipantHandoverResponseRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> MatchHandoverContextResponse:
+    return recovery_service.respond_participant_handover_proposal(
         db=db,
         match_id=match_id,
         current_user=current_user,
