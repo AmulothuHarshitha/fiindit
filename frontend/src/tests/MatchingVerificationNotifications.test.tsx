@@ -54,6 +54,8 @@ vi.mock("../services/recoveryPointService", () => ({
     list: vi.fn().mockResolvedValue([]),
     getMatchHandover: vi.fn().mockRejectedValue(new Error("none")),
     selectHandoverPoint: vi.fn(),
+    proposeLocation: vi.fn(),
+    respondLocationProposal: vi.fn(),
     confirmHandover: vi.fn(),
     updateSchedule: vi.fn(),
   },
@@ -1210,14 +1212,14 @@ describe("AI Matching, Verification, and Notifications Pages", () => {
     });
   });
 
-  it("allows Finder to confirm Owner-proposed recovery point directly from MatchDetailsPage", async () => {
+  it("allows Finder to accept Owner-proposed participant handover location directly from MatchDetailsPage", async () => {
     cleanup();
     const user = userEvent.setup();
     vi.mocked(matchService.getMatchDetail).mockReset();
     vi.mocked(itemService.getItem).mockReset();
     vi.mocked(itemService.getItem).mockRejectedValue(new Error("no item"));
     vi.mocked(recoveryPointService.getMatchHandover).mockReset();
-    vi.mocked(recoveryPointService.selectHandoverPoint).mockReset();
+    vi.mocked(recoveryPointService.respondLocationProposal).mockReset();
 
     vi.mocked(matchService.getMatchDetail).mockResolvedValue({
       match_id: 96,
@@ -1262,16 +1264,17 @@ describe("AI Matching, Verification, and Notifications Pages", () => {
         approximate_longitude: 80.5612,
         is_approximate: false,
       },
-      selected_recovery_point: {
-        id: 7,
-        name: "Central Desk (DEMO DATA)",
-        location: "Main Gate Lobby",
+      selected_recovery_point: null,
+      handover_location_source: "participant_proposed" as const,
+      custom_handover_proposal: {
+        place_name: "Central Bus Shelter",
+        address: "Main Gate Lobby",
         landmark: "Beside Security Cabin",
         latitude: 16.2334,
         longitude: 80.5509,
-        is_active: true,
-        is_synthetic_demo: true,
-        created_at: "2026-12-27T09:00:00Z",
+        status: "pending" as const,
+        proposed_by_role: "owner" as const,
+        is_participant_proposed: true,
       },
       proposed_by_role: "owner",
       owner_agreed: true,
@@ -1285,8 +1288,12 @@ describe("AI Matching, Verification, and Notifications Pages", () => {
     };
 
     vi.mocked(recoveryPointService.getMatchHandover).mockResolvedValue(ownerProposed);
-    vi.mocked(recoveryPointService.selectHandoverPoint).mockResolvedValue({
+    vi.mocked(recoveryPointService.respondLocationProposal).mockResolvedValue({
       ...ownerProposed,
+      custom_handover_proposal: {
+        ...ownerProposed.custom_handover_proposal,
+        status: "accepted" as const,
+      },
       finder_agreed: true,
       mutually_agreed: true,
       handover_status: "ready_for_handover",
@@ -1301,7 +1308,7 @@ describe("AI Matching, Verification, and Notifications Pages", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Central Desk (DEMO DATA)")).toBeInTheDocument();
+      expect(screen.getAllByText(/Central Bus Shelter/i).length).toBeGreaterThanOrEqual(1);
       expect(
         screen.getAllByText(/Landmark: Beside Security Cabin/i).length
       ).toBeGreaterThanOrEqual(1);
@@ -1309,11 +1316,15 @@ describe("AI Matching, Verification, and Notifications Pages", () => {
     });
 
     await user.click(
-      screen.getByRole("button", { name: /Confirm Mutual Handover Point/i })
+      screen.getByRole("button", { name: /Accept Proposed Location/i })
     );
 
     await waitFor(() => {
-      expect(recoveryPointService.selectHandoverPoint).toHaveBeenCalledWith(96, 7);
+      expect(recoveryPointService.respondLocationProposal).toHaveBeenCalledWith(
+        96,
+        "accept",
+        undefined
+      );
       expect(screen.getAllByText(/Handover Location Confirmed/i).length).toBeGreaterThanOrEqual(
         1
       );

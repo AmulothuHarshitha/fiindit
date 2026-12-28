@@ -332,6 +332,20 @@ def test_finder_and_owner_match_authorization_and_privacy_isolation(
             headers=owner_h,
             json={"recovery_point_id": rp["id"]},
         ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/api/v1/recovery-points/matches/{match_id}/propose-location",
+            headers=owner_h,
+            json={
+                "place_name": rp["name"],
+                "address": rp["location"],
+                "landmark": "Near Reception Counter",
+                "latitude": 16.2334,
+                "longitude": 80.5509,
+            },
+        ).status_code
         == 200
     )
     finder_pending_ctxs = client.get(
@@ -344,16 +358,16 @@ def test_finder_and_owner_match_authorization_and_privacy_isolation(
     assert pending_match["user_role"] == "finder"
     assert pending_match["proposed_by_role"] == "owner"
     assert pending_match["mutually_agreed"] is False
-    assert pending_match["selected_recovery_point"]["name"] == rp["name"]
-    assert pending_match["selected_recovery_point"]["location"] == rp["location"]
-    assert pending_match["selected_recovery_point"]["landmark"] == "Near Reception Counter"
-    assert pending_match["selected_recovery_point"]["latitude"] == 16.2334
-    assert pending_match["selected_recovery_point"]["longitude"] == 80.5509
+    assert pending_match["custom_handover_proposal"]["place_name"] == rp["name"]
+    assert pending_match["custom_handover_proposal"]["address"] == rp["location"]
+    assert pending_match["custom_handover_proposal"]["landmark"] == "Near Reception Counter"
+    assert pending_match["custom_handover_proposal"]["latitude"] == 16.2334
+    assert pending_match["custom_handover_proposal"]["longitude"] == 80.5509
     assert (
         client.post(
-            f"/api/v1/recovery-points/matches/{match_id}/select",
+            f"/api/v1/recovery-points/matches/{match_id}/respond-proposal",
             headers=finder_h,
-            json={"recovery_point_id": rp["id"]},
+            json={"decision": "accept"},
         ).status_code
         == 200
     )
@@ -395,6 +409,19 @@ def test_finder_and_owner_match_authorization_and_privacy_isolation(
             f"/api/v1/recovery-points/matches/{match_id}/select",
             headers=outsider_h,
             json={"recovery_point_id": rp["id"]},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            f"/api/v1/recovery-points/matches/{match_id}/propose-location",
+            headers=outsider_h,
+            json={
+                "place_name": "Unauthorized Spot",
+                "address": "123 Elsewhere",
+                "latitude": 16.2334,
+                "longitude": 80.5509,
+            },
         ).status_code
         == 403
     )

@@ -517,6 +517,50 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
 
     cleanup();
 
+    vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValueOnce([
+      {
+        match_id: 1,
+        lost_item_id: 10,
+        lost_item_name: "Wallet",
+        found_item_id: 11,
+        found_item_name: "Black Wallet",
+        match_status: "suggested",
+        overall_score: 0.78,
+        user_role: "owner",
+        lost_location: {
+          location_name: "Campus Gate",
+          approximate_latitude: 17.4401,
+          approximate_longitude: 78.3489,
+          is_approximate: false,
+        },
+        found_location: {
+          location_name: "Main Street",
+          approximate_latitude: 17.45,
+          approximate_longitude: 78.36,
+          is_approximate: true,
+        },
+        selected_recovery_point: null,
+        handover_location_source: "participant_proposed",
+        custom_handover_proposal: {
+          place_name: "Campus Main Entrance",
+          address: "Main Gate Security Office",
+          latitude: 17.4401,
+          longitude: 78.3489,
+          status: "pending",
+          proposed_by_role: "owner",
+          is_participant_proposed: true,
+        },
+        proposed_by_role: "owner",
+        owner_agreed: true,
+        finder_agreed: false,
+        mutually_agreed: false,
+        handover_status: "proposed",
+        owner_handover_confirmed: false,
+        finder_handover_confirmed: false,
+        handover_completed: false,
+      },
+    ]);
+
     render(
       <MemoryRouter>
         <AuthProvider>
@@ -526,26 +570,12 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Recovery Points Map/i)).toBeInTheDocument();
+      expect(screen.getByText(/Locations & Handover Map/i)).toBeInTheDocument();
       expect(screen.getByTestId("location-map-container")).toBeInTheDocument();
       expect(
-        screen.getAllByText(/Campus Security Desk \(DEMO DATA\)/i).length
+        screen.getAllByText(/Campus Main Entrance/i).length
       ).toBeGreaterThanOrEqual(1);
-      expect(
-        screen.getByRole("link", { name: /Open Destination Page/i })
-      ).toHaveAttribute("href", "/recovery-points/1");
-      expect(
-        screen.getByRole("button", { name: /Download QR/i })
-      ).toBeInTheDocument();
     });
-
-    // Updating QR destination base URL to local network IP updates the rendered destination
-    const baseInput = screen.getByLabelText(/QR destination base URL/i);
-    await user.clear(baseInput);
-    await user.type(baseInput, "http://192.168.1.42:5173");
-    expect(
-      screen.getByText("http://192.168.1.42:5173/recovery-points/1")
-    ).toBeInTheDocument();
 
     cleanup();
     vi.mocked(recoveryPointService.getById).mockResolvedValueOnce({
@@ -577,35 +607,8 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
     });
   });
 
-  it("distinguishes lost location, found location, and selected handover point without substituting demo locations", async () => {
+  it("distinguishes lost location, found location, and participant-proposed handover location without substituting admin or demo points", async () => {
     const user = userEvent.setup();
-    vi.mocked(recoveryPointService.list).mockResolvedValueOnce([
-      {
-        id: 1,
-        name: "Vignan Campus Security Gate (DEMO DATA)",
-        description: "Demo desk at main gate",
-        location: "Vignan University Main Gate, Vadlamudi",
-        latitude: 16.2334,
-        longitude: 80.5509,
-        qr_code_path: "qr_codes/recovery_point_1.png",
-        is_active: true,
-        is_synthetic_demo: true,
-        created_at: "2026-12-27T09:00:00Z",
-      },
-      {
-        id: 2,
-        name: "Guntur NTR Bus Stand Helpdesk (DEMO DATA)",
-        description: "Demo transit desk",
-        location: "NTR Bus Station (RTC Bus Stand) Enquiry Counter, Guntur",
-        latitude: 16.2956,
-        longitude: 80.4561,
-        qr_code_path: "qr_codes/recovery_point_2.png",
-        is_active: true,
-        is_synthetic_demo: true,
-        created_at: "2026-12-27T09:00:00Z",
-      },
-    ]);
-
     vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValueOnce([
       {
         match_id: 20,
@@ -631,6 +634,8 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
           is_approximate: true,
         },
         selected_recovery_point: null,
+        handover_location_source: null,
+        custom_handover_proposal: null,
         proposed_by_role: null,
         owner_agreed: false,
         finder_agreed: false,
@@ -638,13 +643,13 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
       },
     ]);
 
-    vi.mocked(recoveryPointService.selectHandoverPoint).mockResolvedValueOnce({
+    vi.mocked(recoveryPointService.proposeLocation).mockResolvedValueOnce({
       match_id: 20,
       lost_item_id: 12,
       lost_item_name: "Black Bag",
       found_item_id: 13,
       found_item_name: "Black Bag",
-      match_status: "verified",
+      match_status: "under_review",
       overall_score: 0.7533,
       user_role: "owner",
       lost_location: {
@@ -661,17 +666,16 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
         approximate_longitude: 80.616,
         is_approximate: true,
       },
-      selected_recovery_point: {
-        id: 2,
-        name: "Guntur NTR Bus Stand Helpdesk (DEMO DATA)",
-        description: "Demo transit desk",
-        location: "NTR Bus Station (RTC Bus Stand) Enquiry Counter, Guntur",
-        latitude: 16.2956,
-        longitude: 80.4561,
-        qr_code_path: "qr_codes/recovery_point_2.png",
-        is_active: true,
-        is_synthetic_demo: true,
-        created_at: "2026-12-27T09:00:00Z",
+      selected_recovery_point: null,
+      handover_location_source: "participant_proposed",
+      custom_handover_proposal: {
+        place_name: "Tenali Clock Tower",
+        address: "Main Bazaar, Tenali",
+        latitude: 16.2378,
+        longitude: 80.6464,
+        status: "pending",
+        proposed_by_role: "owner",
+        is_participant_proposed: true,
       },
       proposed_by_role: "owner",
       owner_agreed: true,
@@ -691,23 +695,44 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
       expect(screen.getByText(/Match Handover & Location Comparison/i)).toBeInTheDocument();
       expect(screen.getAllByText(/Vignan University, Vadlamudi/i).length).toBeGreaterThan(0);
       expect(screen.getAllByText(/Vijayawada Bus Stand/i).length).toBeGreaterThan(0);
-      expect(screen.getByText(/No handover point selected yet/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/No participant-proposed location yet for Match #20/i)
+      ).toBeInTheDocument();
     });
 
-    await user.selectOptions(
-      screen.getByLabelText(/Choose Safe Handover Point for Match #20/i),
-      "2"
-    );
+    expect(recoveryPointService.list).not.toHaveBeenCalled();
+
     await user.click(
-      screen.getByRole("button", { name: /Propose \/ Select Handover Point/i })
+      screen.getByRole("button", { name: /Suggest New Handover Location/i })
+    );
+    await user.type(
+      screen.getByLabelText(/Suggested handover place name/i),
+      "Tenali Clock Tower"
+    );
+    await user.type(
+      screen.getByLabelText(/Suggested handover address search/i),
+      "Main Bazaar, Tenali"
+    );
+    await user.type(screen.getByLabelText(/Suggested handover latitude/i), "16.2378");
+    await user.type(screen.getByLabelText(/Suggested handover longitude/i), "80.6464");
+    await user.click(
+      screen.getByRole("button", { name: /^Propose Handover Location$/i })
     );
 
     await waitFor(() => {
-      expect(recoveryPointService.selectHandoverPoint).toHaveBeenCalledWith(20, 2);
+      expect(recoveryPointService.proposeLocation).toHaveBeenCalledWith(
+        20,
+        expect.objectContaining({
+          place_name: "Tenali Clock Tower",
+          address: "Main Bazaar, Tenali",
+          latitude: 16.2378,
+          longitude: 80.6464,
+        })
+      );
       expect(
         screen.getByText(/Proposed by you — awaiting counterparty confirmation/i)
       ).toBeInTheDocument();
-      expect(screen.getAllByText(/16\.2956, 80\.4561/).length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText(/16\.2378, 80\.6464/).length).toBeGreaterThanOrEqual(1);
     });
   });
 
@@ -846,15 +871,16 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
         location_name: "Vijayawada Bus Stand",
         is_approximate: true,
       },
-      selected_recovery_point: {
-        id: 2,
-        name: "Guntur NTR Bus Stand Helpdesk (DEMO DATA)",
-        location: "NTR Bus Station Counter, Guntur",
-        latitude: 16.2956,
-        longitude: 80.4561,
-        is_active: true,
-        is_synthetic_demo: true,
-        created_at: "2026-12-27T09:00:00Z",
+      selected_recovery_point: null,
+      handover_location_source: "participant_proposed" as const,
+      custom_handover_proposal: {
+        place_name: "Tenali Clock Tower",
+        address: "Main Bazaar, Tenali",
+        latitude: 16.2378,
+        longitude: 80.6464,
+        status: "accepted" as const,
+        proposed_by_role: "owner" as const,
+        is_participant_proposed: true,
       },
       proposed_by_role: "owner",
       owner_agreed: true,
@@ -924,32 +950,8 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
     });
   });
 
-  it("allows Finder to view Owner-proposed recovery point with landmark/coordinates and confirm directly without proposing a different location", async () => {
+  it("allows Finder to view Owner-proposed participant location with landmark/coordinates and accept directly without proposing a different location", async () => {
     const user = userEvent.setup();
-    vi.mocked(recoveryPointService.list).mockResolvedValueOnce([
-      {
-        id: 1,
-        name: "Other Campus Desk (DEMO DATA)",
-        location: "South Block Lobby",
-        landmark: "Opposite Canteen",
-        latitude: 16.2301,
-        longitude: 80.5488,
-        is_active: true,
-        is_synthetic_demo: true,
-        created_at: "2026-12-27T09:00:00Z",
-      },
-      {
-        id: 2,
-        name: "Vignan Main Gate Security Desk (DEMO DATA)",
-        location: "Vignan University Main Gate, Vadlamudi",
-        landmark: "Beside Security Cabin",
-        latitude: 16.2334,
-        longitude: 80.5509,
-        is_active: true,
-        is_synthetic_demo: true,
-        created_at: "2026-12-27T09:00:00Z",
-      },
-    ]);
 
     const proposedByOwnerCtx = {
       match_id: 35,
@@ -972,16 +974,17 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
         approximate_longitude: 80.6156,
         is_approximate: false,
       },
-      selected_recovery_point: {
-        id: 2,
-        name: "Vignan Main Gate Security Desk (DEMO DATA)",
-        location: "Vignan University Main Gate, Vadlamudi",
+      selected_recovery_point: null,
+      handover_location_source: "participant_proposed" as const,
+      custom_handover_proposal: {
+        place_name: "College Main Gate Entrance",
+        address: "Vadlamudi Main Road",
         landmark: "Beside Security Cabin",
         latitude: 16.2334,
         longitude: 80.5509,
-        is_active: true,
-        is_synthetic_demo: true,
-        created_at: "2026-12-27T09:00:00Z",
+        status: "pending" as const,
+        proposed_by_role: "owner" as const,
+        is_participant_proposed: true,
       },
       google_maps_url: "https://www.google.com/maps/dir/?api=1&destination=16.2334,80.5509",
       proposed_by_role: "owner",
@@ -1014,8 +1017,12 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
     vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValueOnce([
       proposedByOwnerCtx,
     ]);
-    vi.mocked(recoveryPointService.selectHandoverPoint).mockResolvedValueOnce({
+    vi.mocked(recoveryPointService.respondLocationProposal).mockResolvedValueOnce({
       ...proposedByOwnerCtx,
+      custom_handover_proposal: {
+        ...proposedByOwnerCtx.custom_handover_proposal,
+        status: "accepted",
+      },
       finder_agreed: true,
       mutually_agreed: true,
       handover_status: "ready_for_handover",
@@ -1035,40 +1042,41 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
 
     await waitFor(() => {
       expect(
-        screen.getAllByText(/Vignan Main Gate Security Desk \(DEMO DATA\)/i).length
+        screen.getAllByText(/College Main Gate Entrance/i).length
       ).toBeGreaterThanOrEqual(1);
       expect(
-        screen.getAllByText(/Vignan University Main Gate, Vadlamudi/i).length
+        screen.getAllByText(/Vadlamudi Main Road/i).length
       ).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText(/Beside Security Cabin/i).length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText(/16\.2334, 80\.5509/).length).toBeGreaterThanOrEqual(2);
-      expect(
-        screen.getAllByText(/Selected Recovery Point: Vignan Main Gate Security Desk/i).length
-      ).toBeGreaterThanOrEqual(1);
     });
 
-    const confirmBtn = screen.getByRole("button", {
-      name: /Confirm Mutual Handover Point/i,
-    });
-    await user.click(confirmBtn);
+    const acceptBtn = screen.getAllByRole("button", {
+      name: /Accept Proposed Location/i,
+    })[0];
+    await user.click(acceptBtn);
 
     await waitFor(() => {
-      expect(recoveryPointService.selectHandoverPoint).toHaveBeenCalledWith(35, 2);
+      expect(recoveryPointService.respondLocationProposal).toHaveBeenCalledWith(
+        35,
+        "accept",
+        undefined
+      );
       expect(screen.getAllByText(/Handover Location Confirmed/i).length).toBeGreaterThanOrEqual(
         1
       );
     });
   });
 
-  it("supports admin Use My Current Location, Select Location on Map, live marker sync, and rejects invalid/accidental coordinates like 0,12", async () => {
+  it("supports participant Use My Current Location, Select Location on Map, live marker sync, and rejects invalid/accidental coordinates like 0,12", async () => {
     const user = userEvent.setup();
     sessionStorage.setItem(
       "findit_user",
       JSON.stringify({
-        id: 1,
-        full_name: "Admin Coordinator",
-        email: "admin@example.com",
-        role: "admin",
+        id: 2,
+        full_name: "Match Owner",
+        email: "owner@example.com",
+        role: "user",
         is_active: true,
         created_at: "2026-12-27T08:00:00Z",
       })
@@ -1115,39 +1123,72 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
         configurable: true,
       });
 
-      vi.mocked(recoveryPointService.list).mockResolvedValue([]);
-      vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValue([]);
-      vi.mocked(recoveryPointService.create).mockResolvedValueOnce({
-        id: 77,
-        name: "Central Transit Security Desk",
-        location: "Main Concourse, Vijayawada",
-        landmark: "Beside Ticket Hall",
-        latitude: 16.512345,
-        longitude: 80.623456,
-        is_active: true,
-        is_synthetic_demo: false,
-        created_at: "2026-12-28T09:00:00Z",
+      vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValue([
+        {
+          match_id: 77,
+          lost_item_id: 10,
+          lost_item_name: "Backpack",
+          found_item_id: 11,
+          found_item_name: "Backpack",
+          match_status: "verified",
+          overall_score: 0.85,
+          user_role: "owner",
+          lost_location: { location_name: "Vadlamudi", is_approximate: false },
+          found_location: { location_name: "Vijayawada", is_approximate: true },
+          selected_recovery_point: null,
+          handover_location_source: null,
+          custom_handover_proposal: null,
+          proposed_by_role: null,
+          owner_agreed: false,
+          finder_agreed: false,
+          mutually_agreed: false,
+        },
+      ]);
+      vi.mocked(recoveryPointService.proposeLocation).mockResolvedValueOnce({
+        match_id: 77,
+        lost_item_id: 10,
+        lost_item_name: "Backpack",
+        found_item_id: 11,
+        found_item_name: "Backpack",
+        match_status: "verified",
+        overall_score: 0.85,
+        user_role: "owner",
+        lost_location: { location_name: "Vadlamudi", is_approximate: false },
+        found_location: { location_name: "Vijayawada", is_approximate: true },
+        selected_recovery_point: null,
+        handover_location_source: "participant_proposed",
+        custom_handover_proposal: {
+          place_name: "Central Transit Plaza",
+          address: "Main Concourse, Vijayawada",
+          latitude: 16.512345,
+          longitude: 80.623456,
+          status: "pending",
+          proposed_by_role: "owner",
+          is_participant_proposed: true,
+        },
+        proposed_by_role: "owner",
+        owner_agreed: true,
+        finder_agreed: false,
+        mutually_agreed: false,
       });
 
       render(
-        <MemoryRouter initialEntries={["/recovery-points"]}>
+        <MemoryRouter initialEntries={["/recovery-points?matchId=77"]}>
           <AuthProvider>
             <RecoveryPointsPage />
           </AuthProvider>
         </MemoryRouter>
       );
 
-      await waitFor(() => {
-        expect(
-          screen.getByText(/Add Configurable Recovery Point \(Admin\)/i)
-        ).toBeInTheDocument();
-      });
+      await user.click(
+        await screen.findByRole("button", { name: /Suggest New Handover Location/i })
+      );
 
       // Must NEVER silently request current location on mount
       expect(getCurrentPosition).not.toHaveBeenCalled();
 
-      const latInput = screen.getByLabelText(/Recovery point latitude/i) as HTMLInputElement;
-      const lonInput = screen.getByLabelText(/Recovery point longitude/i) as HTMLInputElement;
+      const latInput = screen.getByLabelText(/Suggested handover latitude/i) as HTMLInputElement;
+      const lonInput = screen.getByLabelText(/Suggested handover longitude/i) as HTMLInputElement;
       const mapEl = screen.getByTestId("admin-recovery-point-map");
 
       // 1. Click "Use My Current Location" -> requests geolocation, populates inputs, updates map marker
@@ -1176,7 +1217,7 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
       expect(mockSetLatLng).toHaveBeenCalledWith([16.512345, 80.623456]);
       expect(screen.getByText(/Map location selected/i)).toBeInTheDocument();
 
-      // 3. Reject accidental default coordinates (0, 12) and do not place marker or call create()
+      // 3. Reject accidental default coordinates (0, 12) and do not place marker or call proposeLocation()
       await user.clear(latInput);
       await user.type(latInput, "0");
       await user.clear(lonInput);
@@ -1187,8 +1228,8 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
       ).toBeGreaterThanOrEqual(1);
 
       await user.type(
-        screen.getByLabelText(/Recovery point name/i),
-        "Central Transit Security Desk"
+        screen.getByLabelText(/Suggested handover place name/i),
+        "Central Transit Plaza"
       );
       vi.stubGlobal(
         "fetch",
@@ -1198,13 +1239,13 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
         })
       );
       await user.type(
-        screen.getByLabelText(/Recovery point location/i),
+        screen.getByLabelText(/Suggested handover address search/i),
         "Main Concourse, Vijayawada"
       );
       await user.click(
-        screen.getByRole("button", { name: /Add Recovery Point/i })
+        screen.getByRole("button", { name: /^Propose Handover Location$/i })
       );
-      expect(recoveryPointService.create).not.toHaveBeenCalled();
+      expect(recoveryPointService.proposeLocation).not.toHaveBeenCalled();
 
       // 4. Reject out-of-range coordinates (95, 80)
       await user.clear(latInput);
@@ -1215,9 +1256,9 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
         screen.getAllByText(/Latitude must be between -90 and 90/i).length
       ).toBeGreaterThanOrEqual(1);
       await user.click(
-        screen.getByRole("button", { name: /Add Recovery Point/i })
+        screen.getByRole("button", { name: /^Propose Handover Location$/i })
       );
-      expect(recoveryPointService.create).not.toHaveBeenCalled();
+      expect(recoveryPointService.proposeLocation).not.toHaveBeenCalled();
 
       // 5. Enter valid coordinates manually -> updates marker immediately and submits cleanly
       await user.clear(latInput);
@@ -1228,13 +1269,14 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
       expect(mapEl).toHaveAttribute("data-marker-lon", "80.623456");
 
       await user.click(
-        screen.getByRole("button", { name: /Add Recovery Point/i })
+        screen.getByRole("button", { name: /^Propose Handover Location$/i })
       );
       await waitFor(() => {
-        expect(recoveryPointService.create).toHaveBeenCalledWith(
+        expect(recoveryPointService.proposeLocation).toHaveBeenCalledWith(
+          77,
           expect.objectContaining({
-            name: "Central Transit Security Desk",
-            location: "Main Concourse, Vijayawada",
+            place_name: "Central Transit Plaza",
+            address: "Main Concourse, Vijayawada",
             latitude: 16.512345,
             longitude: 80.623456,
           })
@@ -1248,11 +1290,12 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
         configurable: true,
       });
       await user.click(
+        screen.getByRole("button", { name: /Suggest New Handover Location/i })
+      );
+      await user.click(
         screen.getByRole("button", { name: /Use My Current Location/i })
       );
       expect(screen.getByText(/Location permission denied/i)).toBeInTheDocument();
-      expect(latInput.value).toBe("");
-      expect(lonInput.value).toBe("");
     } finally {
       vi.unstubAllGlobals();
       mapSpy.mockRestore();
@@ -1261,19 +1304,8 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
     }
   });
 
-  it("provides debounced OpenStreetMap location autocomplete, auto-populates coords/address/map marker, handles empty/error states, and preserves saved location when editing", async () => {
+  it("provides debounced OpenStreetMap location autocomplete, auto-populates coords/address/map marker, handles empty/error states, and filters invalid coordinates", async () => {
     const user = userEvent.setup();
-    sessionStorage.setItem(
-      "findit_user",
-      JSON.stringify({
-        id: 1,
-        full_name: "Admin Coordinator",
-        email: "admin@example.com",
-        role: "admin",
-        is_active: true,
-        created_at: "2026-12-27T08:00:00Z",
-      })
-    );
 
     const mockSetLatLng = vi.fn();
     const mockSetView = vi.fn();
@@ -1300,34 +1332,21 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
       .spyOn(L, "marker")
       .mockReturnValue(mockMarker as unknown as L.Marker);
 
-    const existingPoint = {
-      id: 5,
-      name: "Vignan Campus Security Gate",
-      location: "Vignan University Main Gate, Vadlamudi, Andhra Pradesh, India",
-      landmark: "Main Gate Security Cabin",
-      latitude: 16.2334,
-      longitude: 80.5509,
-      is_active: true,
-      is_synthetic_demo: false,
-      created_at: "2026-12-28T09:00:00Z",
-    };
-
     let callIndex = 0;
     const fetchMock = vi.fn().mockImplementation(async (url: string) => {
       callIndex += 1;
-      if (url.includes("Vignan")) {
+      if (url.includes("Tenali")) {
         return {
           ok: true,
           json: async () => [
             {
               place_id: 1001,
-              name: "Vignan's University",
-              display_name: "Vignan's University, Vadlamudi, Guntur, Andhra Pradesh, India",
-              lat: "16.233412",
-              lon: "80.550945",
+              name: "Tenali Railway Junction",
+              display_name: "Tenali Railway Junction, Tenali, Guntur, Andhra Pradesh, India",
+              lat: "16.242812",
+              lon: "80.640045",
             },
             {
-              // Invalid (0, 12) candidate from bad upstream data must be filtered out automatically
               place_id: 1002,
               name: "Invalid Null Eq",
               display_name: "Invalid Null Eq, Atlantic",
@@ -1348,38 +1367,49 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     try {
-      vi.mocked(recoveryPointService.list).mockResolvedValue([existingPoint]);
-      vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValue([]);
-      vi.mocked(recoveryPointService.update).mockResolvedValueOnce({
-        ...existingPoint,
-        location: "Vignan's University, Vadlamudi, Guntur, Andhra Pradesh, India",
-        latitude: 16.233412,
-        longitude: 80.550945,
-      });
+      vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValue([
+        {
+          match_id: 5,
+          lost_item_id: 10,
+          lost_item_name: "Bag",
+          found_item_id: 11,
+          found_item_name: "Bag",
+          match_status: "verified",
+          overall_score: 0.85,
+          user_role: "owner",
+          lost_location: { location_name: "Vadlamudi", is_approximate: false },
+          found_location: { location_name: "Tenali", is_approximate: true },
+          selected_recovery_point: null,
+          handover_location_source: null,
+          custom_handover_proposal: null,
+          proposed_by_role: null,
+          owner_agreed: false,
+          finder_agreed: false,
+          mutually_agreed: false,
+        },
+      ]);
 
       render(
-        <MemoryRouter initialEntries={["/recovery-points"]}>
+        <MemoryRouter initialEntries={["/recovery-points?matchId=5"]}>
           <AuthProvider>
             <RecoveryPointsPage />
           </AuthProvider>
         </MemoryRouter>
       );
 
-      await waitFor(() => {
-        expect(
-          screen.getAllByText("Vignan Campus Security Gate").length
-        ).toBeGreaterThanOrEqual(1);
-      });
+      await user.click(
+        await screen.findByRole("button", { name: /Suggest New Handover Location/i })
+      );
 
       const locationInput = screen.getByLabelText(
-        /Recovery point location/i
+        /Suggested handover address search/i
       ) as HTMLInputElement;
-      const latInput = screen.getByLabelText(/Recovery point latitude/i) as HTMLInputElement;
-      const lonInput = screen.getByLabelText(/Recovery point longitude/i) as HTMLInputElement;
+      const latInput = screen.getByLabelText(/Suggested handover latitude/i) as HTMLInputElement;
+      const lonInput = screen.getByLabelText(/Suggested handover longitude/i) as HTMLInputElement;
       const mapEl = screen.getByTestId("admin-recovery-point-map");
 
-      // 1. Type "Vi" (<3 chars) -> debounced search does NOT fire
-      await user.type(locationInput, "Vi");
+      // 1. Type "Te" (<3 chars) -> debounced search does NOT fire
+      await user.type(locationInput, "Te");
       expect(fetchMock).not.toHaveBeenCalled();
 
       // 2. Empty search result state
@@ -1408,12 +1438,12 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
 
       // 4. Real place query -> shows place name + readable address, filters out invalid (0,12)
       await user.clear(locationInput);
-      await user.type(locationInput, "Vignan");
+      await user.type(locationInput, "Tenali");
       await waitFor(
         () => {
-          expect(screen.getByText("Vignan's University")).toBeInTheDocument();
+          expect(screen.getByText("Tenali Railway Junction")).toBeInTheDocument();
           expect(
-            screen.getByText("Vadlamudi, Guntur, Andhra Pradesh, India")
+            screen.getByText("Tenali, Guntur, Andhra Pradesh, India")
           ).toBeInTheDocument();
         },
         { timeout: 2000 }
@@ -1421,53 +1451,18 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
       expect(screen.queryByText("Invalid Null Eq")).not.toBeInTheDocument();
 
       // 5. Clicking a suggestion automatically populates address, lat/lon, moves & zooms map immediately
-      await user.click(screen.getByRole("option", { name: /Vignan's University/i }));
+      await user.click(screen.getByRole("option", { name: /Tenali Railway Junction/i }));
       expect(locationInput.value).toBe(
-        "Vignan's University, Vadlamudi, Guntur, Andhra Pradesh, India"
+        "Tenali Railway Junction, Tenali, Guntur, Andhra Pradesh, India"
       );
-      expect(latInput.value).toBe("16.233412");
-      expect(lonInput.value).toBe("80.550945");
-      expect(mapEl).toHaveAttribute("data-marker-lat", "16.233412");
-      expect(mapEl).toHaveAttribute("data-marker-lon", "80.550945");
-      expect(mockSetView).toHaveBeenCalledWith([16.233412, 80.550945], 15);
+      expect(latInput.value).toBe("16.242812");
+      expect(lonInput.value).toBe("80.640045");
+      expect(mapEl).toHaveAttribute("data-marker-lat", "16.242812");
+      expect(mapEl).toHaveAttribute("data-marker-lon", "80.640045");
+      expect(mockSetView).toHaveBeenCalledWith([16.242812, 80.640045], 15);
       expect(
-        screen.getByText(/Selected 'Vignan's University'/i)
+        screen.getByText(/Selected 'Tenali Railway Junction'/i)
       ).toBeInTheDocument();
-
-      // 6. Editing an existing Recovery Point shows its saved location cleanly without opening unwanted dropdown
-      await user.click(screen.getByRole("button", { name: /Edit Location/i }));
-      expect(locationInput.value).toBe(
-        "Vignan University Main Gate, Vadlamudi, Andhra Pradesh, India"
-      );
-      expect(latInput.value).toBe("16.2334");
-      expect(lonInput.value).toBe("80.5509");
-      expect(mapEl).toHaveAttribute("data-marker-lat", "16.233400");
-      expect(mapEl).toHaveAttribute("data-marker-lon", "80.550900");
-      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
-
-      // Admin can autocomplete a new place while editing and save updates cleanly
-      await user.clear(locationInput);
-      await user.type(locationInput, "Vignan");
-      await waitFor(
-        () => {
-          expect(screen.getByRole("option", { name: /Vignan's University/i })).toBeInTheDocument();
-        },
-        { timeout: 2000 }
-      );
-      await user.click(screen.getByRole("option", { name: /Vignan's University/i }));
-      await user.click(
-        screen.getByRole("button", { name: /Save Recovery Point Changes/i })
-      );
-      await waitFor(() => {
-        expect(recoveryPointService.update).toHaveBeenCalledWith(
-          5,
-          expect.objectContaining({
-            location: "Vignan's University, Vadlamudi, Guntur, Andhra Pradesh, India",
-            latitude: 16.233412,
-            longitude: 80.550945,
-          })
-        );
-      });
     } finally {
       vi.unstubAllGlobals();
       mapSpy.mockRestore();
@@ -1677,12 +1672,22 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
           evaluation_note: "31.4 km along campus-to-city transit.",
         },
         handover: {
-          selected_recovery_point_id: 2,
-          recovery_point_name: "Vijayawada PNBS Lost & Found Desk (DEMO DATA)",
-          recovery_point_location: "PNBS Main Helpdesk, Vijayawada",
+          selected_recovery_point_id: null,
+          handover_location_source: "participant_proposed" as const,
+          custom_handover_proposal: {
+            place_name: "Vijayawada Bus Stand Area",
+            address: "PNBS Main Terminal, Vijayawada",
+            latitude: 16.5089,
+            longitude: 80.6156,
+            status: "accepted" as const,
+            proposed_by_role: "owner" as const,
+            is_participant_proposed: true,
+          },
+          recovery_point_name: "Vijayawada Bus Stand Area",
+          recovery_point_location: "PNBS Main Terminal, Vijayawada",
           recovery_point_latitude: 16.5089,
           recovery_point_longitude: 80.6156,
-          is_synthetic_demo: true,
+          is_synthetic_demo: false,
           owner_agreed: true,
           finder_agreed: true,
           mutually_agreed: true,
@@ -2020,44 +2025,13 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
     }
   });
 
-  it("displays eligible Recovery Points with map previews for Match #4, explains unavailable (0,12) point, never silently selects default, and submits explicit selection", async () => {
-    const user = userEvent.setup();
+  it("removes Admin Recovery Point cards, Choose Safe Handover Point, Vignan #1, and DEMO DATA labels from participant RecoveryPointsPage", async () => {
     clearRouteCache();
 
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({ ok: true, json: async () => [] })
     );
-
-    const invalidPoint = {
-      id: 1,
-      name: "vignan university",
-      location: "main gate , vadlmudi",
-      landmark: "beside bishmallah",
-      latitude: 0.0,
-      longitude: 12.0,
-      is_active: true,
-      is_synthetic_demo: true,
-      has_valid_coordinates: false,
-      selection_status: "invalid_coordinates",
-      unavailable_reason:
-        "Invalid saved coordinates (0, 12). Accidental defaults like (0, 0) or (0, 12) must be corrected by an administrator before participants can select this handover point.",
-      created_at: "2026-12-28T07:28:18Z",
-    };
-    const validPoint = {
-      id: 2,
-      name: "Vijayawada Bus Stand Desk",
-      location: "PNBS Main Terminal, Vijayawada",
-      landmark: "Platform 1 Enquiry",
-      latitude: 16.5089,
-      longitude: 80.6156,
-      is_active: true,
-      is_synthetic_demo: false,
-      has_valid_coordinates: true,
-      selection_status: "eligible",
-      unavailable_reason: null,
-      created_at: "2026-12-28T08:00:00Z",
-    };
 
     const match4Ctx = {
       match_id: 4,
@@ -2081,6 +2055,8 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
         is_approximate: true,
       },
       selected_recovery_point: null,
+      handover_location_source: null,
+      custom_handover_proposal: null,
       proposed_by_role: null,
       owner_agreed: false,
       finder_agreed: false,
@@ -2110,25 +2086,9 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
     try {
       vi.mocked(recoveryPointService.list).mockReset();
       vi.mocked(recoveryPointService.listHandoverContexts).mockReset();
-      vi.mocked(recoveryPointService.selectHandoverPoint).mockReset();
-      vi.mocked(recoveryPointService.list).mockResolvedValueOnce([
-        invalidPoint,
-        validPoint,
-      ]);
       vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValueOnce([
         match4Ctx,
       ]);
-      vi.mocked(recoveryPointService.selectHandoverPoint).mockResolvedValueOnce({
-        ...match4Ctx,
-        selected_recovery_point: validPoint,
-        proposed_by_role: "owner",
-        owner_agreed: true,
-        handover_status: "proposed",
-        owner_participant: {
-          ...match4Ctx.owner_participant,
-          point_agreed: true,
-        },
-      });
 
       render(
         <MemoryRouter initialEntries={["/recovery-points?matchId=4"]}>
@@ -2140,47 +2100,19 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
 
       await waitFor(() => {
         expect(
-          screen.getByText(/Choose Safe Handover Point for Match #4/i)
+          screen.getByText(/Coordinate Handover Location for Match #4/i)
         ).toBeInTheDocument();
         expect(
-          screen.getByTestId("selectable-recovery-point-2")
-        ).toBeInTheDocument();
-        expect(
-          screen.getByTestId("handover-point-preview-map-2")
-        ).toBeInTheDocument();
-        expect(
-          screen.getByText(/Unavailable Recovery Points \(1\)/i)
-        ).toBeInTheDocument();
-        expect(
-          screen.getAllByText(/Invalid saved coordinates \(0, 12\)/i).length
-        ).toBeGreaterThanOrEqual(1);
-      });
-
-      // Invalid point must NOT be selectable
-      expect(
-        screen.queryByTestId("selectable-recovery-point-1")
-      ).not.toBeInTheDocument();
-
-      // Must NOT silently pre-select any default point
-      const proposeBtn = screen.getByRole("button", {
-        name: /Propose \/ Select Handover Point/i,
-      });
-      expect(proposeBtn).toBeDisabled();
-
-      // Select eligible point #2 via its card button, then submit proposal
-      await user.click(screen.getByRole("button", { name: /Select Point/i }));
-      expect(proposeBtn).toBeEnabled();
-      await user.click(proposeBtn);
-
-      await waitFor(() => {
-        expect(recoveryPointService.selectHandoverPoint).toHaveBeenCalledWith(
-          4,
-          2
-        );
-        expect(
-          screen.getByText(/Proposed 'Vijayawada Bus Stand Desk' as the safe handover point/i)
+          screen.getByRole("button", { name: /Suggest New Handover Location/i })
         ).toBeInTheDocument();
       });
+
+      expect(recoveryPointService.list).not.toHaveBeenCalled();
+      expect(screen.queryByText(/Choose Safe Handover Point/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Admin Recovery Points/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/RECOVERY POINTS: DEMO DATA/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Vignan Campus Security Gate/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Use for Match/i })).not.toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();
     }

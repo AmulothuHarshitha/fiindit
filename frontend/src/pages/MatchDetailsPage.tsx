@@ -7,7 +7,6 @@ import { chatService } from "../services/chatService";
 import { recoveryPointService } from "../services/recoveryPointService";
 import { useOptionalAuth } from "../context/AuthContext";
 import { useRealtimeSync } from "../hooks/useRealtimeSync";
-import { useResolvedRecoveryPoint } from "../hooks/useResolvedRecoveryPoints";
 import type { Item, MatchHandoverContext, MatchItemSummary } from "../types";
 import { AlertBanner } from "../components/common/AlertBanner";
 import { AuthImage } from "../components/common/AuthImage";
@@ -48,7 +47,6 @@ export const MatchDetailsPage: React.FC = () => {
   const [foundItem, setFoundItem] = useState<Item | null>(null);
   const [handoverCtx, setHandoverCtx] = useState<MatchHandoverContext | null>(null);
   const [chatUnread, setChatUnread] = useState<number>(0);
-  const [confirmingProposedPoint, setConfirmingProposedPoint] = useState(false);
   const [respondingProposal, setRespondingProposal] = useState(false);
   const [confirmingHandover, setConfirmingHandover] = useState(false);
   const [handoverMsg, setHandoverMsg] = useState<string | null>(null);
@@ -177,26 +175,7 @@ export const MatchDetailsPage: React.FC = () => {
     onChatUpdate: loadChatUnread,
   });
 
-  const selectedRpForResolve = handoverCtx?.selected_recovery_point
-    ? {
-        id: handoverCtx.selected_recovery_point.id,
-        name: handoverCtx.selected_recovery_point.name,
-        location: handoverCtx.selected_recovery_point.location,
-        latitude: handoverCtx.selected_recovery_point.latitude,
-        longitude: handoverCtx.selected_recovery_point.longitude,
-      }
-    : match?.handover?.selected_recovery_point_id
-    ? {
-        id: match.handover.selected_recovery_point_id,
-        name: match.handover.recovery_point_name,
-        location: match.handover.recovery_point_location,
-        latitude: match.handover.recovery_point_latitude,
-        longitude: match.handover.recovery_point_longitude,
-      }
-    : null;
 
-  const { resolution: rpResolution } =
-    useResolvedRecoveryPoint(selectedRpForResolve);
 
   if (loading) {
     return (
@@ -305,43 +284,12 @@ export const MatchDetailsPage: React.FC = () => {
   const hasLostCoord = Boolean(lostPoint);
   const hasFoundCoord = Boolean(foundPoint);
 
-  const selectedRp = handoverCtx?.selected_recovery_point;
   const customProp =
     handoverCtx?.custom_handover_proposal ??
     match.handover?.custom_handover_proposal ??
     null;
-  const rpId =
-    selectedRp?.id ?? match.handover?.selected_recovery_point_id ?? null;
-  const rpLat = selectedRp?.latitude ?? match.handover?.recovery_point_latitude;
-  const rpLon = selectedRp?.longitude ?? match.handover?.recovery_point_longitude;
-  const rpName = selectedRp?.name || match.handover?.recovery_point_name;
-  const rpLocation =
-    selectedRp?.location || match.handover?.recovery_point_location;
 
-  // Only plot the match's explicitly selected Recovery/Handover Point or participant-proposed location when saved or valid geocoded coordinates exist.
-  const hasSavedRpCoords = Boolean(rpId && isValidCoordinatePoint(rpLat, rpLon));
-  const resolvedRpLat = hasSavedRpCoords
-    ? rpLat!
-    : rpResolution?.status === "geocoded"
-    ? rpResolution.latitude
-    : null;
-  const resolvedRpLon = hasSavedRpCoords
-    ? rpLon!
-    : rpResolution?.status === "geocoded"
-    ? rpResolution.longitude
-    : null;
-
-  if (rpId && resolvedRpLat !== null && resolvedRpLon !== null) {
-    recoveryPoint = {
-      label: `Selected Handover Point: ${rpName || "Recovery Point"}`,
-      locationName: rpLocation,
-      latitude: resolvedRpLat,
-      longitude: resolvedRpLon,
-      role: "recovery",
-      isApproximate: !hasSavedRpCoords,
-    };
-    mapPoints.push(recoveryPoint);
-  } else if (
+  if (
     customProp &&
     customProp.status !== "rejected" &&
     isValidCoordinatePoint(customProp.latitude, customProp.longitude)
@@ -570,36 +518,15 @@ export const MatchDetailsPage: React.FC = () => {
         {!hasLostCoord && !hasFoundCoord && (
           <p className="text-xs text-slate-500">
             Location coordinates were not provided on either report. Missing locations are never
-            fabricated and are excluded from penalty in scoring. You can still view demonstration
-            handover desks on the Recovery Map.
+            fabricated and are excluded from penalty in scoring. You can still propose a handover
+            location below.
           </p>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-700">
           <div>
-            <strong className="text-[#141236]">Selected Recovery / Handover Point:</strong>{" "}
-            {handoverCtx?.selected_recovery_point ? (
-              <span>
-                {handoverCtx.selected_recovery_point.name} (
-                {handoverCtx.selected_recovery_point.location})
-                {handoverCtx.selected_recovery_point.landmark
-                  ? ` — Landmark: ${handoverCtx.selected_recovery_point.landmark}`
-                  : ""}
-                {handoverCtx.mutually_agreed
-                  ? " — Handover Location Confirmed"
-                  : " — Awaiting Counterparty Confirmation"}
-              </span>
-            ) : match.handover?.selected_recovery_point_id ? (
-              <span>
-                {match.handover.recovery_point_name} ({match.handover.recovery_point_location})
-                {match.handover.recovery_point_landmark
-                  ? ` — Landmark: ${match.handover.recovery_point_landmark}`
-                  : ""}
-                {match.handover.mutually_agreed
-                  ? " — Handover Location Confirmed"
-                  : " — Awaiting Counterparty Confirmation"}
-              </span>
-            ) : customProp ? (
+            <strong className="text-[#141236]">Proposed Handover Location:</strong>{" "}
+            {customProp ? (
               <span>
                 {customProp.place_name} ({customProp.address})
                 {customProp.landmark ? ` — Landmark: ${customProp.landmark}` : ""}
@@ -611,17 +538,16 @@ export const MatchDetailsPage: React.FC = () => {
                   : "Participant Proposal Awaiting Counterparty Confirmation"}
               </span>
             ) : (
-              <span className="text-slate-500">Not selected yet</span>
+              <span className="text-slate-500">No location proposed yet</span>
             )}
           </div>
           <Link
             to={`/recovery-points?matchId=${match.match_id}`}
             className="font-semibold text-[#6D28D9] hover:underline"
           >
-            {(handoverCtx?.selected_recovery_point || customProp) &&
-            !handoverCtx?.mutually_agreed
-              ? "Review, Confirm, or Suggest Handover Point"
-              : "Select or Suggest Handover Point"}{" "}
+            {customProp && customProp.status === "pending"
+              ? "Review, Accept, or Suggest Handover Location"
+              : "Suggest New Handover Location"}{" "}
             &rarr;
           </Link>
         </div>
@@ -634,29 +560,6 @@ export const MatchDetailsPage: React.FC = () => {
               handoverCtx?.user_role ||
               (resolvedRole === "finder" ? "finder" : "owner")
             }
-            confirmingProposedPoint={confirmingProposedPoint}
-            onConfirmProposedPoint={async (pointId) => {
-              if (confirmingProposedPoint) return;
-              setConfirmingProposedPoint(true);
-              setHandoverMsg(null);
-              setError(null);
-              try {
-                const updated = await recoveryPointService.selectHandoverPoint(
-                  match.match_id,
-                  pointId
-                );
-                setHandoverCtx(updated);
-                setHandoverMsg(
-                  updated.mutually_agreed
-                    ? "Handover Location Confirmed! Both participants have been notified."
-                    : "Handover point proposal updated. Waiting for counterparty confirmation."
-                );
-              } catch (err) {
-                setError(parseApiError(err).message);
-              } finally {
-                setConfirmingProposedPoint(false);
-              }
-            }}
             respondingProposal={respondingProposal}
             onRespondProposal={async (decision, reason) => {
               if (respondingProposal) return;
@@ -703,49 +606,31 @@ export const MatchDetailsPage: React.FC = () => {
             }}
             data={{
               matchId: match.match_id,
-              pointId:
-                handoverCtx?.selected_recovery_point?.id ??
-                match.handover?.selected_recovery_point_id,
-              pointName:
-                handoverCtx?.selected_recovery_point?.name ||
-                match.handover?.recovery_point_name ||
-                customProp?.place_name,
-              pointLocation:
-                handoverCtx?.selected_recovery_point?.location ||
-                match.handover?.recovery_point_location ||
-                customProp?.address,
-              pointLandmark:
-                handoverCtx?.selected_recovery_point?.landmark ||
-                match.handover?.recovery_point_landmark ||
-                customProp?.landmark,
-              pointLatitude:
-                handoverCtx?.selected_recovery_point?.latitude ??
-                match.handover?.recovery_point_latitude ??
-                customProp?.latitude,
-              pointLongitude:
-                handoverCtx?.selected_recovery_point?.longitude ??
-                match.handover?.recovery_point_longitude ??
-                customProp?.longitude,
+              pointId: null,
+              pointName: customProp?.place_name,
+              pointLocation: customProp?.address,
+              pointLandmark: customProp?.landmark,
+              pointLatitude: customProp?.latitude,
+              pointLongitude: customProp?.longitude,
               googleMapsUrl:
+                customProp?.google_maps_url ||
                 handoverCtx?.google_maps_url ||
-                match.handover?.google_maps_url ||
-                customProp?.google_maps_url,
-              isSyntheticDemo:
-                handoverCtx?.selected_recovery_point?.is_synthetic_demo ??
-                match.handover?.is_synthetic_demo ??
-                false,
-              handoverLocationSource:
-                handoverCtx?.handover_location_source ??
-                match.handover?.handover_location_source,
+                match.handover?.google_maps_url,
+              isSyntheticDemo: false,
+              handoverLocationSource: customProp ? "participant_proposed" : null,
               customHandoverProposal: customProp,
               proposedByRole:
-                handoverCtx?.proposed_by_role ?? match.handover?.proposed_by_role,
+                customProp?.proposed_by_role ??
+                handoverCtx?.proposed_by_role ??
+                match.handover?.proposed_by_role,
               mutuallyAgreed:
-                handoverCtx?.mutually_agreed ?? match.handover?.mutually_agreed ?? false,
-              handoverStatus:
-                handoverCtx?.handover_status ||
-                match.handover?.handover_status ||
-                "not_selected",
+                Boolean(customProp && customProp.status === "accepted") &&
+                (handoverCtx?.mutually_agreed ?? match.handover?.mutually_agreed ?? false),
+              handoverStatus: customProp
+                ? handoverCtx?.handover_status ||
+                  match.handover?.handover_status ||
+                  "proposed"
+                : "not_selected",
               matchStatus: handoverCtx?.match_status || match.status,
               scheduledHandoverAt:
                 handoverCtx?.scheduled_handover_at ??

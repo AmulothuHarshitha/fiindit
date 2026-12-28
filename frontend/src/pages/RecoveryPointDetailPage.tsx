@@ -292,11 +292,11 @@ export const RecoveryPointDetailPage: React.FC = () => {
         </Link>
         <div className="flex items-center gap-2">
           <StatusBadge value={point.is_active ? "active" : "closed"} />
-          {point.is_synthetic_demo && (
-            <span className="rounded bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
-              DEMO DATA
-            </span>
-          )}
+        {point.is_synthetic_demo && (
+          <span className="rounded bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+            Public Desk
+          </span>
+        )}
         </div>
       </div>
 

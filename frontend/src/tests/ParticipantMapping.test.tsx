@@ -272,7 +272,7 @@ describe("Lost Item Owner & Found Item Finder participant mapping", () => {
     expect(select.value).toBe("20");
     expect(select.options[0].text).toContain("Owner: Rahul Demo (DEMO DATA)");
     expect(select.options[1].text).toContain("Owner: Harshitha Amulothu");
-    expect(screen.getByText("Harshitha Amulothu")).toBeInTheDocument();
+    expect(screen.getAllByText("Harshitha Amulothu").length).toBeGreaterThanOrEqual(1);
     void itemService;
   });
 });

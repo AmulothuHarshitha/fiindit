@@ -51,18 +51,16 @@ interface HandoverCoordinationCardProps {
   userRole: "owner" | "finder" | "admin" | string;
   confirming?: boolean;
   onConfirmHandover?: () => void;
-  confirmingProposedPoint?: boolean;
-  onConfirmProposedPoint?: (pointId: number) => void;
   respondingProposal?: boolean;
   onRespondProposal?: (decision: "accept" | "reject", reason?: string) => void;
 }
 
 const STATUS_LABELS: Record<string, string> = {
-  not_selected: "Handover Point Not Selected",
-  proposed: "Proposed (Awaiting Mutual Agreement)",
-  proposal_rejected: "Proposed Location Declined (Suggest Another)",
-  ready_for_handover: "Ready for Handover",
-  partially_confirmed: "Partially Confirmed",
+  not_selected: "Handover Location Not Proposed",
+  proposed: "Pending",
+  proposal_rejected: "Rejected",
+  ready_for_handover: "Accepted — Ready for Handover",
+  partially_confirmed: "Accepted — Partially Confirmed",
   completed: "Handover Completed",
 };
 
@@ -71,32 +69,18 @@ export const HandoverCoordinationCard: React.FC<HandoverCoordinationCardProps> =
   userRole,
   confirming = false,
   onConfirmHandover,
-  confirmingProposedPoint = false,
-  onConfirmProposedPoint,
   respondingProposal = false,
   onRespondProposal,
 }) => {
   const [declineReason, setDeclineReason] = useState("");
   const [showDeclineBox, setShowDeclineBox] = useState(false);
 
-  const isParticipantProposed =
-    data.handoverLocationSource === "participant_proposed" ||
-    Boolean(data.customHandoverProposal);
   const proposalStatus = data.customHandoverProposal?.status;
-  const isProposalRejected = isParticipantProposed && proposalStatus === "rejected";
-
-  const canConfirmProposedPoint =
-    !isParticipantProposed &&
-    Boolean(data.pointName) &&
-    Boolean(data.pointId) &&
-    !data.mutuallyAgreed &&
-    Boolean(data.proposedByRole) &&
-    data.proposedByRole !== userRole &&
-    (userRole === "finder" || userRole === "owner") &&
-    Boolean(onConfirmProposedPoint);
+  const hasParticipantProposal = Boolean(data.customHandoverProposal);
+  const isProposalRejected = hasParticipantProposal && proposalStatus === "rejected";
 
   const canRespondToParticipantProposal =
-    isParticipantProposed &&
+    hasParticipantProposal &&
     proposalStatus === "pending" &&
     !data.mutuallyAgreed &&
     Boolean(data.proposedByRole) &&
@@ -165,21 +149,27 @@ export const HandoverCoordinationCard: React.FC<HandoverCoordinationCardProps> =
             Handover Location
           </p>
           <div className="flex flex-wrap items-center gap-1.5">
-            {isParticipantProposed ? (
-              <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">
-                Participant-Proposed Location &bull; Match #{data.matchId} Only
-              </span>
-            ) : (
-              data.pointName && (
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
-                  Admin-Managed Public Recovery Point
+            {hasParticipantProposal && (
+              <>
+                <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">
+                  Participant-Proposed Location &bull; Match #{data.matchId} Only
                 </span>
-              )
-            )}
-            {data.isSyntheticDemo && data.pointName && !isParticipantProposed && (
-              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
-                DEMO DATA
-              </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    proposalStatus === "accepted" || data.mutuallyAgreed
+                      ? "bg-emerald-100 text-emerald-800"
+                      : proposalStatus === "rejected"
+                      ? "bg-rose-100 text-rose-800"
+                      : "bg-amber-100 text-amber-900"
+                  }`}
+                >
+                  {proposalStatus === "accepted" || data.mutuallyAgreed
+                    ? "Accepted"
+                    : proposalStatus === "rejected"
+                    ? "Rejected"
+                    : "Pending"}
+                </span>
+              </>
             )}
             {data.mutuallyAgreed && (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
@@ -189,7 +179,7 @@ export const HandoverCoordinationCard: React.FC<HandoverCoordinationCardProps> =
             )}
           </div>
         </div>
-        {data.pointName ? (
+        {hasParticipantProposal ? (
           <>
             <p className="text-sm font-semibold text-[#141236]">{data.pointName}</p>
             <p className="text-slate-700">Address: {data.pointLocation}</p>
@@ -233,12 +223,12 @@ export const HandoverCoordinationCard: React.FC<HandoverCoordinationCardProps> =
                 {formatDateTime(data.scheduledHandoverAt)}
               </p>
             ) : null}
-            {!data.mutuallyAgreed && data.proposedByRole && isParticipantProposed && (
+            {!data.mutuallyAgreed && data.proposedByRole && (
               <div className="mt-2 space-y-2 rounded-md border border-indigo-200 bg-white p-2.5">
                 {isProposalRejected ? (
                   <div className="space-y-1 text-[11px] text-rose-800">
                     <p className="font-bold">
-                      Proposed Location Declined by{" "}
+                      Status: Rejected by{" "}
                       {data.customHandoverProposal?.rejected_by_role === "owner"
                         ? "Item Owner"
                         : "Finder"}
@@ -247,8 +237,7 @@ export const HandoverCoordinationCard: React.FC<HandoverCoordinationCardProps> =
                       <p>Reason: {data.customHandoverProposal.rejection_reason}</p>
                     )}
                     <p className="text-slate-600">
-                      Either participant can now suggest an alternative meeting location or choose
-                      an admin Recovery Point.
+                      Either participant can now suggest an alternative meeting location.
                     </p>
                     <Link
                       to={`/recovery-points?matchId=${data.matchId}`}
@@ -261,10 +250,10 @@ export const HandoverCoordinationCard: React.FC<HandoverCoordinationCardProps> =
                   <>
                     <p className="text-[11px] font-semibold text-indigo-900">
                       {data.proposedByRole === userRole
-                        ? "Proposed by you — awaiting counterparty confirmation."
-                        : `Proposed by ${
+                        ? "Status: Pending — proposed by you, awaiting counterparty acceptance."
+                        : `Status: Pending — proposed by ${
                             data.proposedByRole === "owner" ? "Item Owner" : "Finder"
-                          } — explicitly accept or decline this meeting location. Handover is not confirmed until both agree.`}
+                          }. Explicitly accept or decline before handover confirmation.`}
                     </p>
                     {canRespondToParticipantProposal && onRespondProposal && (
                       <div className="space-y-2">
@@ -324,7 +313,7 @@ export const HandoverCoordinationCard: React.FC<HandoverCoordinationCardProps> =
                 )}
               </div>
             )}
-            {isParticipantProposed && data.mutuallyAgreed && !isProposalRejected && (
+            {data.mutuallyAgreed && !isProposalRejected && (
               <div className="mt-2 flex flex-wrap items-center gap-3 rounded-md border border-indigo-200 bg-white p-2.5">
                 <div className="rounded border border-slate-200 bg-white p-1.5">
                   <QRCodeSVG value={privateHandoverUrl} size={64} />
@@ -336,41 +325,25 @@ export const HandoverCoordinationCard: React.FC<HandoverCoordinationCardProps> =
                   </p>
                   <p className="text-slate-600">
                     Opens the authenticated Match #{data.matchId} handover view (requires Owner or
-                    Finder login; never exposed on public Recovery Point pages).
+                    Finder login).
                   </p>
                 </div>
               </div>
             )}
-            {!data.mutuallyAgreed && data.proposedByRole && !isParticipantProposed && onConfirmProposedPoint && (
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-white p-2.5">
-                <p className="text-[11px] font-semibold text-amber-900">
-                  {data.proposedByRole === userRole
-                    ? "Proposed by you — awaiting counterparty confirmation."
-                    : `Proposed by ${
-                        data.proposedByRole === "owner" ? "Item Owner" : "Finder"
-                      } — review this location and confirm to finalize handover.`}
-                </p>
-                {canConfirmProposedPoint && data.pointId && (
-                  <button
-                    type="button"
-                    disabled={confirmingProposedPoint}
-                    onClick={() => onConfirmProposedPoint(data.pointId!)}
-                    className="btn-primary px-3 py-1.5 text-xs"
-                  >
-                    <Handshake className="h-3.5 w-3.5" />
-                    {confirmingProposedPoint
-                      ? "Confirming..."
-                      : "Confirm Mutual Handover Point"}
-                  </button>
-                )}
-              </div>
-            )}
           </>
         ) : (
-          <p className="text-slate-600">
-            No recovery point selected yet. Both Item Owner and Finder must mutually agree on a
-            handover point first.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-slate-600">
+            <p>
+              No participant-proposed handover location yet for Match #{data.matchId}. Either
+              Item Owner or Finder can suggest a meeting location.
+            </p>
+            <Link
+              to={`/recovery-points?matchId=${data.matchId}`}
+              className="font-semibold text-[#6D28D9] hover:underline"
+            >
+              Suggest New Handover Location &rarr;
+            </Link>
+          </div>
         )}
       </div>
 

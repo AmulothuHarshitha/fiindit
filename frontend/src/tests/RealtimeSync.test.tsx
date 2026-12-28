@@ -121,7 +121,7 @@ describe("Real-Time Handover & Notification Synchronization", () => {
     });
   });
 
-  it("updates RecoveryPointsPage automatically via SSE when counterparty confirms recovery point without page refresh", async () => {
+  it("updates RecoveryPointsPage automatically via SSE when counterparty accepts proposed handover location without page refresh", async () => {
     const pendingCtx = {
       match_id: 201,
       lost_item_id: 11,
@@ -133,16 +133,17 @@ describe("Real-Time Handover & Notification Synchronization", () => {
       user_role: "owner",
       lost_location: { location_name: "Campus Gate", is_approximate: false },
       found_location: { location_name: "Bus Stand", is_approximate: true },
-      selected_recovery_point: {
-        id: 3,
-        name: "Central Desk (DEMO DATA)",
-        location: "Main Concourse",
+      selected_recovery_point: null,
+      handover_location_source: "participant_proposed" as const,
+      custom_handover_proposal: {
+        place_name: "Central Bus Shelter",
+        address: "Main Concourse",
         landmark: "Beside Gate 1",
         latitude: 16.2334,
         longitude: 80.5509,
-        is_active: true,
-        is_synthetic_demo: true,
-        created_at: "2026-12-27T08:00:00Z",
+        status: "pending" as const,
+        proposed_by_role: "owner" as const,
+        is_participant_proposed: true,
       },
       proposed_by_role: "owner",
       owner_agreed: true,
@@ -156,14 +157,15 @@ describe("Real-Time Handover & Notification Synchronization", () => {
 
     const confirmedCtx = {
       ...pendingCtx,
+      custom_handover_proposal: {
+        ...pendingCtx.custom_handover_proposal,
+        status: "accepted" as const,
+      },
       finder_agreed: true,
       mutually_agreed: true,
       handover_status: "ready_for_handover",
     };
 
-    vi.mocked(recoveryPointService.list).mockResolvedValueOnce([
-      pendingCtx.selected_recovery_point,
-    ]);
     vi.mocked(recoveryPointService.listHandoverContexts)
       .mockResolvedValueOnce([pendingCtx])
       .mockResolvedValueOnce([confirmedCtx]);
@@ -182,22 +184,24 @@ describe("Real-Time Handover & Notification Synchronization", () => {
     );
 
     await waitFor(() => {
+      expect(screen.getAllByText(/Pending/i).length).toBeGreaterThanOrEqual(1);
       expect(
         screen.getByText(/Proposed by you — awaiting counterparty confirmation/i)
       ).toBeInTheDocument();
     });
 
-    // Simulate backend pushing handover_updated SSE event (e.g. Finder confirmed)
+    // Simulate backend pushing handover_updated SSE event (e.g. Finder accepted)
     sseMock.pushChunk(
-      'id: evt_agree_1\nevent: handover_updated\ndata: {"type":"handover_updated","event_id":"evt_agree_1","match_id":201,"action":"recovery_point_updated"}\n\n'
+      'id: evt_agree_1\nevent: handover_updated\ndata: {"type":"handover_updated","event_id":"evt_agree_1","match_id":201,"action":"participant_location_accepted"}\n\n'
     );
 
     // Duplicate delivery of the exact same event_id must NOT fire duplicate API fetches
     sseMock.pushChunk(
-      'id: evt_agree_1\nevent: handover_updated\ndata: {"type":"handover_updated","event_id":"evt_agree_1","match_id":201,"action":"recovery_point_updated"}\n\n'
+      'id: evt_agree_1\nevent: handover_updated\ndata: {"type":"handover_updated","event_id":"evt_agree_1","match_id":201,"action":"participant_location_accepted"}\n\n'
     );
 
     await waitFor(() => {
+      expect(screen.getAllByText(/Accepted/i).length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText(/Handover Location Confirmed/i).length).toBeGreaterThanOrEqual(
         1
       );
@@ -240,16 +244,17 @@ describe("Real-Time Handover & Notification Synchronization", () => {
       user_role: "finder",
       lost_location: { location_name: "Gate A", is_approximate: true },
       found_location: { location_name: "Gate B", is_approximate: false },
-      selected_recovery_point: {
-        id: 5,
-        name: "North Security Desk (DEMO DATA)",
-        location: "North Gate",
+      selected_recovery_point: null,
+      handover_location_source: "participant_proposed" as const,
+      custom_handover_proposal: {
+        place_name: "North Security Gate",
+        address: "North Gate",
         landmark: "Main Lobby",
         latitude: 16.25,
         longitude: 80.56,
-        is_active: true,
-        is_synthetic_demo: true,
-        created_at: "2026-12-27T08:00:00Z",
+        status: "pending" as const,
+        proposed_by_role: "finder" as const,
+        is_participant_proposed: true,
       },
       proposed_by_role: "finder",
       owner_agreed: false,
@@ -263,6 +268,10 @@ describe("Real-Time Handover & Notification Synchronization", () => {
 
     const agreedHandover = {
       ...proposedHandover,
+      custom_handover_proposal: {
+        ...proposedHandover.custom_handover_proposal,
+        status: "accepted" as const,
+      },
       owner_agreed: true,
       mutually_agreed: true,
       handover_status: "ready_for_handover",
@@ -287,7 +296,10 @@ describe("Real-Time Handover & Notification Synchronization", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Proposed by you — awaiting counterparty confirmation/i)).toBeInTheDocument();
+      expect(screen.getByText(/Participant-Proposed Location • Match #202 Only/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/Status: Pending — proposed by you, awaiting counterparty acceptance\./i)
+      ).toBeInTheDocument();
     });
 
     sseMock.pushChunk(

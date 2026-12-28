@@ -329,7 +329,7 @@ def test_recovery_point_validation_update_and_mutual_handover_selection(
     assert ctx["found_location"]["location_name"] != rp1["location"]
     assert ctx["selected_recovery_point"] is None
 
-    # Outsider denied handover selection
+    # Outsider denied handover selection / proposal
     assert (
         client.post(
             f"/api/v1/recovery-points/matches/{match_id}/select",
@@ -339,36 +339,52 @@ def test_recovery_point_validation_update_and_mutual_handover_selection(
         == 403
     )
 
-    # Owner proposes Point 2 -> owner_agreed=True, finder_agreed=False, mutually_agreed=False
-    step1 = client.post(
+    # Admin Recovery Point selection is disabled in participant handover flow (400)
+    blocked_admin_rp = client.post(
         f"/api/v1/recovery-points/matches/{match_id}/select",
         headers=owner_h,
         json={"recovery_point_id": rp2["id"]},
     )
+    assert blocked_admin_rp.status_code == 400
+    assert "participant-proposed" in blocked_admin_rp.text.lower()
+
+    # Owner proposes Point 2 as participant handover location -> owner_agreed=True, finder_agreed=False, mutually_agreed=False
+    step1 = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/propose-location",
+        headers=owner_h,
+        json={
+            "place_name": rp2["name"],
+            "address": rp2["location"],
+            "latitude": 16.2956,
+            "longitude": 80.4561,
+        },
+    )
     assert step1.status_code == 200
     s1 = step1.json()
-    assert s1["selected_recovery_point"]["id"] == rp2["id"]
-    assert s1["selected_recovery_point"]["latitude"] == 16.2956
+    assert s1["custom_handover_proposal"]["place_name"] == rp2["name"]
+    assert s1["custom_handover_proposal"]["latitude"] == 16.2956
+    assert s1["custom_handover_proposal"]["status"] == "pending"
     assert s1["owner_agreed"] is True
     assert s1["finder_agreed"] is False
     assert s1["mutually_agreed"] is False
 
-    # Finder confirms the same Point 2 -> mutually_agreed=True and reflected on MatchDetails
+    # Finder accepts the proposed location -> mutually_agreed=True and reflected on MatchDetails
     step2 = client.post(
-        f"/api/v1/recovery-points/matches/{match_id}/select",
+        f"/api/v1/recovery-points/matches/{match_id}/respond-proposal",
         headers=finder_h,
-        json={"recovery_point_id": rp2["id"]},
+        json={"decision": "accept"},
     )
     assert step2.status_code == 200
     s2 = step2.json()
     assert s2["owner_agreed"] is True
     assert s2["finder_agreed"] is True
     assert s2["mutually_agreed"] is True
+    assert s2["custom_handover_proposal"]["status"] == "accepted"
     assert s2["lost_location"]["location_name"] == "Vignan University, Vadlamudi"
     assert s2["found_location"]["location_name"] == "Vijayawada Bus Stand"
 
     detail = client.get(f"/api/v1/matching/matches/{match_id}", headers=owner_h).json()
-    assert detail["handover"]["selected_recovery_point_id"] == rp2["id"]
+    assert detail["handover"]["custom_handover_proposal"]["place_name"] == rp2["name"]
     assert detail["handover"]["mutually_agreed"] is True
 
 
@@ -501,16 +517,22 @@ def test_handover_participants_explicit_confirmation_and_qr_privacy(
         == 409
     )
 
-    # Owner & Finder mutually agree on recovery point
+    # Owner & Finder mutually agree on participant-proposed handover location
     client.post(
-        f"/api/v1/recovery-points/matches/{match_id}/select",
+        f"/api/v1/recovery-points/matches/{match_id}/propose-location",
         headers=owner_h,
-        json={"recovery_point_id": rp["id"]},
+        json={
+            "place_name": rp["name"],
+            "address": rp["location"],
+            "landmark": rp.get("landmark") or "Security Gate",
+            "latitude": rp["latitude"],
+            "longitude": rp["longitude"],
+        },
     )
     agreed = client.post(
-        f"/api/v1/recovery-points/matches/{match_id}/select",
+        f"/api/v1/recovery-points/matches/{match_id}/respond-proposal",
         headers=finder_h,
-        json={"recovery_point_id": rp["id"]},
+        json={"decision": "accept"},
     )
     assert agreed.status_code == 200
     ag_json = agreed.json()
@@ -636,8 +658,21 @@ def test_handover_eligibility_blocks_suggested_under_review_rejected_and_allows_
         db_session.commit()
         db_session.refresh(match_obj)
 
-    client.post(f"/api/v1/recovery-points/matches/{match_obj.id}/select", headers=owner_h, json={"recovery_point_id": rp["id"]})
-    client.post(f"/api/v1/recovery-points/matches/{match_obj.id}/select", headers=finder_h, json={"recovery_point_id": rp["id"]})
+    client.post(
+        f"/api/v1/recovery-points/matches/{match_obj.id}/propose-location",
+        headers=owner_h,
+        json={
+            "place_name": rp["name"],
+            "address": rp["location"],
+            "latitude": rp["latitude"],
+            "longitude": rp["longitude"],
+        },
+    )
+    client.post(
+        f"/api/v1/recovery-points/matches/{match_obj.id}/respond-proposal",
+        headers=finder_h,
+        json={"decision": "accept"},
+    )
 
     # suggested, under_review, rejected, manual_rejected must ALL be rejected (409)
     for bad_status in ("suggested", "under_review", "rejected", "manual_rejected"):
@@ -844,11 +879,17 @@ def test_handover_location_notifications_mutual_agreement_schedule_and_dedup(
         "matches"
     ][0]["match_id"]
 
-    # Step 1: Owner proposes rp1 -> no handover_location_confirmed notifications yet
+    # Step 1: Owner proposes participant handover location -> no handover_location_confirmed notifications yet
     prop = client.post(
-        f"/api/v1/recovery-points/matches/{match_id}/select",
+        f"/api/v1/recovery-points/matches/{match_id}/propose-location",
         headers=owner_h,
-        json={"recovery_point_id": rp1["id"]},
+        json={
+            "place_name": rp1["name"],
+            "address": rp1["location"],
+            "landmark": "Beside Main Security Cabin, Gate 1",
+            "latitude": 16.2334,
+            "longitude": 80.5509,
+        },
     )
     assert prop.status_code == 200
     assert prop.json()["mutually_agreed"] is False
@@ -861,11 +902,11 @@ def test_handover_location_notifications_mutual_agreement_schedule_and_dedup(
         n["notification_type"] == "handover_location_confirmed" for n in finder_notifs_before
     )
 
-    # Step 2: Finder confirms rp1 -> mutually agreed -> BOTH Owner & Finder notified
+    # Step 2: Finder accepts proposed location -> mutually agreed -> BOTH Owner & Finder notified
     agreed = client.post(
-        f"/api/v1/recovery-points/matches/{match_id}/select",
+        f"/api/v1/recovery-points/matches/{match_id}/respond-proposal",
         headers=finder_h,
-        json={"recovery_point_id": rp1["id"]},
+        json={"decision": "accept"},
     )
     assert agreed.status_code == 200
     assert agreed.json()["mutually_agreed"] is True
@@ -931,13 +972,13 @@ def test_handover_location_notifications_mutual_agreement_schedule_and_dedup(
     assert client.get(oed["item_image_url"], headers=finder_h).status_code == 403
     assert client.get(fed["item_image_url"], headers=finder_h).status_code == 200
 
-    # Step 3: Repeating the same confirmation does NOT create duplicate notifications
+    # Step 3: Repeating acceptance on an already-accepted proposal returns 409 and does NOT create duplicate notifications
     dup = client.post(
-        f"/api/v1/recovery-points/matches/{match_id}/select",
+        f"/api/v1/recovery-points/matches/{match_id}/respond-proposal",
         headers=finder_h,
-        json={"recovery_point_id": rp1["id"]},
+        json={"decision": "accept"},
     )
-    assert dup.status_code == 200
+    assert dup.status_code == 409
     assert (
         len(
             [
@@ -988,9 +1029,15 @@ def test_handover_location_notifications_mutual_agreement_schedule_and_dedup(
 
     # Step 6: Proposing a different location requires mutual agreement again & sends new notifications once agreed
     reprop = client.post(
-        f"/api/v1/recovery-points/matches/{match_id}/select",
+        f"/api/v1/recovery-points/matches/{match_id}/propose-location",
         headers=owner_h,
-        json={"recovery_point_id": rp2["id"]},
+        json={
+            "place_name": rp2["name"],
+            "address": rp2["location"],
+            "landmark": "Near Counter 4, Main Concourse",
+            "latitude": rp2["latitude"],
+            "longitude": rp2["longitude"],
+        },
     )
     assert reprop.status_code == 200
     assert reprop.json()["mutually_agreed"] is False
@@ -1005,9 +1052,9 @@ def test_handover_location_notifications_mutual_agreement_schedule_and_dedup(
         == 1
     )
     reagreed = client.post(
-        f"/api/v1/recovery-points/matches/{match_id}/select",
+        f"/api/v1/recovery-points/matches/{match_id}/respond-proposal",
         headers=finder_h,
-        json={"recovery_point_id": rp2["id"]},
+        json={"decision": "accept"},
     )
     assert reagreed.status_code == 200
     assert reagreed.json()["mutually_agreed"] is True
@@ -1027,7 +1074,7 @@ def test_handover_location_notifications_mutual_agreement_schedule_and_dedup(
 def test_handover_notification_missing_coordinates_handled_safely(
     client: TestClient, admin_user, db_session
 ) -> None:
-    from app.models.recovery_point import RecoveryPoint
+    from app.models.match import Match
     from app.services.recovery_service import build_google_maps_url
     from backend.tests.conftest import make_png_bytes
 
@@ -1036,26 +1083,6 @@ def test_handover_notification_missing_coordinates_handled_safely(
 
     owner_h, _ = register_and_login(client, "NoCoord Owner", "nocoord_o@example.com")
     finder_h, _ = register_and_login(client, "NoCoord Finder", "nocoord_f@example.com")
-    admin_h = {
-        "Authorization": f"Bearer {client.post('/api/v1/auth/login', json={'email': 'admin@example.com', 'password': 'AdminPass123!'}).json()['access_token']}"
-    }
-
-    rp = client.post(
-        "/api/v1/recovery-points",
-        headers=admin_h,
-        json={
-            "name": "Campus Desk Pending Coords (DEMO DATA)",
-            "location": "North Annex Helpdesk",
-            "landmark": "North Wing Lobby",
-            "latitude": 16.51,
-            "longitude": 80.62,
-            "is_synthetic_demo": True,
-        },
-    ).json()
-    rp_row = db_session.query(RecoveryPoint).filter(RecoveryPoint.id == rp["id"]).first()
-    rp_row.latitude = 0.0
-    rp_row.longitude = 0.0
-    db_session.commit()
 
     img_a = make_png_bytes((25, 25, 25), accent_rgb=(210, 30, 30))
     img_b = make_png_bytes((27, 27, 27), accent_rgb=(205, 35, 35))
@@ -1085,15 +1112,24 @@ def test_handover_notification_missing_coordinates_handled_safely(
         "matches"
     ][0]["match_id"]
 
-    client.post(
-        f"/api/v1/recovery-points/matches/{match_id}/select",
-        headers=owner_h,
-        json={"recovery_point_id": rp["id"]},
-    )
+    match_row = db_session.get(Match, match_id)
+    assert match_row is not None
+    match_row.custom_handover_name = "Campus Desk Pending Coords (DEMO DATA)"
+    match_row.custom_handover_address = "North Annex Helpdesk"
+    match_row.custom_handover_landmark = "North Wing Lobby"
+    match_row.custom_handover_latitude = None
+    match_row.custom_handover_longitude = None
+    match_row.custom_handover_status = "pending"
+    match_row.recovery_proposed_by_user_id = lost["owner_id"]
+    match_row.owner_recovery_agreed = True
+    match_row.finder_recovery_agreed = False
+    db_session.add(match_row)
+    db_session.commit()
+
     agreed = client.post(
-        f"/api/v1/recovery-points/matches/{match_id}/select",
+        f"/api/v1/recovery-points/matches/{match_id}/respond-proposal",
         headers=finder_h,
-        json={"recovery_point_id": rp["id"]},
+        json={"decision": "accept"},
     )
     assert agreed.status_code == 200
     assert agreed.json()["google_maps_url"] is None
@@ -1225,23 +1261,39 @@ def test_recovery_point_eligibility_flags_for_invalid_coords_and_suggested_match
         == 403
     )
 
-    # Owner proposes eligible point -> Finder confirms -> mutual agreement succeeds
-    prop = client.post(
+    # Admin Recovery Point selection endpoint rejects participants with 400 (must use participant proposal)
+    admin_sel_blocked = client.post(
         f"/api/v1/recovery-points/matches/{match_id}/select",
         headers=owner_h,
         json={"recovery_point_id": valid_rp["id"]},
     )
+    assert admin_sel_blocked.status_code == 400
+    assert "PARTICIPANT_PROPOSED_LOCATION_REQUIRED" in admin_sel_blocked.text
+
+    # Owner proposes custom handover location -> Finder accepts -> mutual agreement succeeds
+    prop = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/propose-location",
+        headers=owner_h,
+        json={
+            "place_name": valid_rp["name"],
+            "address": valid_rp["location"],
+            "latitude": 16.5089,
+            "longitude": 80.6156,
+        },
+    )
     assert prop.status_code == 200
     assert prop.json()["owner_agreed"] is True
     assert prop.json()["mutually_agreed"] is False
+    assert prop.json()["custom_handover_proposal"]["status"] == "pending"
 
     conf = client.post(
-        f"/api/v1/recovery-points/matches/{match_id}/select",
+        f"/api/v1/recovery-points/matches/{match_id}/respond-proposal",
         headers=finder_h,
-        json={"recovery_point_id": valid_rp["id"]},
+        json={"decision": "accept"},
     )
     assert conf.status_code == 200
     assert conf.json()["mutually_agreed"] is True
+    assert conf.json()["custom_handover_proposal"]["status"] == "accepted"
 
 
 def test_participant_proposed_handover_location_workflow_and_privacy(
@@ -1467,3 +1519,98 @@ def test_participant_proposed_handover_location_workflow_and_privacy(
     db_session.expire_all()
     assert db_session.get(Item, lost["id"]).status == "returned"
     assert db_session.get(Item, found["id"]).status == "returned"
+
+
+def test_per_match_proposal_isolation_and_qr_preservation(
+    client: TestClient, db_session, admin_user
+) -> None:
+    """Proposals remain strictly isolated per match while Admin RP QR records stay intact."""
+    from backend.tests.conftest import make_png_bytes
+
+    owner_h, _ = register_and_login(client, "Iso Owner", "iso_owner@example.com")
+    finder_h, _ = register_and_login(client, "Iso Finder", "iso_finder@example.com")
+    admin_tok = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "AdminPass123!"},
+    ).json()["access_token"]
+    admin_h = {"Authorization": f"Bearer {admin_tok}"}
+
+    rp = client.post(
+        "/api/v1/recovery-points",
+        headers=admin_h,
+        json={
+            "name": "Preserved Legacy QR Point",
+            "location": "Vadlamudi Main Gate",
+            "latitude": 16.2334,
+            "longitude": 80.5509,
+        },
+    ).json()
+
+    img_bag = make_png_bytes((20, 20, 25), accent_rgb=(200, 30, 30))
+    img_phone = make_png_bytes((30, 40, 90), accent_rgb=(180, 180, 220))
+
+    lost_a = client.post(
+        "/api/v1/items/lost",
+        headers=owner_h,
+        data={"item_name": "Red Accent Bag", "category": "bag", "description": "Black bag"},
+        files={"image": ("ba.png", img_bag, "image/png")},
+    ).json()
+    client.post(
+        "/api/v1/items/found",
+        headers=finder_h,
+        data={"item_name": "Found Bag", "category": "bag", "description": "Black bag found"},
+        files={"image": ("fb.png", img_bag, "image/png")},
+    )
+    lost_b = client.post(
+        "/api/v1/items/lost",
+        headers=owner_h,
+        data={"item_name": "Blue Phone", "category": "phone", "description": "Blue phone"},
+        files={"image": ("lp.png", img_phone, "image/png")},
+    ).json()
+    client.post(
+        "/api/v1/items/found",
+        headers=finder_h,
+        data={"item_name": "Found Phone", "category": "phone", "description": "Blue phone found"},
+        files={"image": ("fp.png", img_phone, "image/png")},
+    )
+
+    match_a = client.post(f"/api/v1/matching/search/{lost_a['id']}", headers=owner_h).json()["matches"][0]["match_id"]
+    match_b = client.post(f"/api/v1/matching/search/{lost_b['id']}", headers=owner_h).json()["matches"][0]["match_id"]
+
+    # Match A proposes tenali
+    prop = client.post(
+        f"/api/v1/recovery-points/matches/{match_a}/propose-location",
+        headers=owner_h,
+        json={
+            "place_name": "tenali",
+            "address": "Tenali, Guntur, Andhra Pradesh, 522201, India",
+            "latitude": 16.237773,
+            "longitude": 80.646422,
+        },
+    )
+    assert prop.status_code == 200
+    assert prop.json()["custom_handover_proposal"]["place_name"] == "tenali"
+    assert prop.json()["custom_handover_proposal"]["status"] == "pending"
+
+    # Match B remains completely unaffected
+    ctx_b = client.get(f"/api/v1/recovery-points/matches/{match_b}/handover", headers=owner_h)
+    assert ctx_b.status_code == 200
+    assert ctx_b.json()["custom_handover_proposal"] is None
+
+    # Admin RP selection blocked (400) for Match B
+    assert (
+        client.post(
+            f"/api/v1/recovery-points/matches/{match_b}/select",
+            headers=owner_h,
+            json={"recovery_point_id": rp["id"]},
+        ).status_code
+        == 400
+    )
+
+    # Preserved QR detail, generate-qr, & image endpoints continue to work
+    assert (
+        client.post(f"/api/v1/recovery-points/{rp['id']}/generate-qr", headers=admin_h).status_code
+        == 200
+    )
+    assert client.get(f"/api/v1/recovery-points/{rp['id']}").status_code == 200
+    assert client.get(f"/api/v1/recovery-points/{rp['id']}/qr", headers=owner_h).status_code == 200

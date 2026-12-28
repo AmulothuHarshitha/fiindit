@@ -205,9 +205,18 @@ describe("QR Camera Scanner & Handover Eligibility Safety", () => {
   it("blocks physical handover confirmation UI for suggested/under_review matches and enables it for verified matches", () => {
     const baseData = {
       matchId: 21,
-      pointId: 1,
-      pointName: "Vignan Campus Security Gate (DEMO DATA)",
+      pointId: null,
+      pointName: "Campus Main Gate",
       pointLocation: "Vadlamudi",
+      handoverLocationSource: "participant_proposed" as const,
+      customHandoverProposal: {
+        place_name: "Campus Main Gate",
+        address: "Vadlamudi",
+        latitude: 16.2334,
+        longitude: 80.5509,
+        status: "accepted" as const,
+        is_participant_proposed: true,
+      },
       mutuallyAgreed: true,
       handoverStatus: "ready_for_handover",
       matchStatus: "suggested",

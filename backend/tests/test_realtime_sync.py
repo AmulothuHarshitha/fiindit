@@ -93,13 +93,19 @@ def test_realtime_broker_routes_handover_updates_only_to_owner_and_finder(
         with realtime_broker.subscribe(owner["id"]) as owner_q, realtime_broker.subscribe(
             finder["id"]
         ) as finder_q, realtime_broker.subscribe(outsider["id"]) as outsider_q:
-            # 1. Owner proposes recovery point -> Finder & Owner receive handover_updated, Finder receives notification update
+            # 1. Owner proposes participant handover location -> Finder & Owner receive handover_updated, Finder receives notification update
             res_prop = await loop.run_in_executor(
                 None,
                 lambda: client.post(
-                    f"/api/v1/recovery-points/matches/{match_id}/select",
+                    f"/api/v1/recovery-points/matches/{match_id}/propose-location",
                     headers=owner_h,
-                    json={"recovery_point_id": rp["id"]},
+                    json={
+                        "place_name": rp["name"],
+                        "address": rp["location"],
+                        "landmark": rp["landmark"],
+                        "latitude": rp["latitude"],
+                        "longitude": rp["longitude"],
+                    },
                 ),
             )
             assert res_prop.status_code == 200
@@ -123,13 +129,13 @@ def test_realtime_broker_routes_handover_updates_only_to_owner_and_finder(
             assert any(e["type"] == "notifications_updated" for e in finder_events_1)
             assert outsider_q.empty()
 
-            # 2. Finder confirms recovery point -> both receive handover_updated & handover_location_confirmed notification update
+            # 2. Finder accepts proposed location -> both receive handover_updated & handover_location_confirmed notification update
             res_agree = await loop.run_in_executor(
                 None,
                 lambda: client.post(
-                    f"/api/v1/recovery-points/matches/{match_id}/select",
+                    f"/api/v1/recovery-points/matches/{match_id}/respond-proposal",
                     headers=finder_h,
-                    json={"recovery_point_id": rp["id"]},
+                    json={"decision": "accept"},
                 ),
             )
             assert res_agree.status_code == 200
