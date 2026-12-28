@@ -256,6 +256,15 @@ def test_recovery_point_validation_update_and_mutual_handover_selection(
         ).status_code
         == 422
     )
+    for bad_lat, bad_lon in [(0.0, 12.0), (0.0, 0.0), (95.0, 80.0)]:
+        assert (
+            client.put(
+                f"/api/v1/recovery-points/{rp2['id']}",
+                headers=admin_h,
+                json={"latitude": bad_lat, "longitude": bad_lon},
+            ).status_code
+            == 422
+        )
     upd = client.put(
         f"/api/v1/recovery-points/{rp2['id']}",
         headers=admin_h,

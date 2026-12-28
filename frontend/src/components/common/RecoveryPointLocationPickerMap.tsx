@@ -51,11 +51,12 @@ interface RecoveryPointLocationPickerMapProps {
   latitude: string;
   longitude: string;
   onCoordinatesChange: (lat: string, lon: string) => void;
+  externalSelectionNotice?: { text: string; key: number } | null;
 }
 
 export const RecoveryPointLocationPickerMap: React.FC<
   RecoveryPointLocationPickerMapProps
-> = ({ latitude, longitude, onCoordinatesChange }) => {
+> = ({ latitude, longitude, onCoordinatesChange, externalSelectionNotice }) => {
   const [mapSelectionActive, setMapSelectionActive] = useState(false);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -225,6 +226,14 @@ export const RecoveryPointLocationPickerMap: React.FC<
       }
     }
   }, [latitude, longitude]);
+
+  useEffect(() => {
+    if (externalSelectionNotice?.text) {
+      setMapSelectionActive(true);
+      setStatusVariant("success");
+      setStatusMessage(externalSelectionNotice.text);
+    }
+  }, [externalSelectionNotice?.key]);
 
   const handleUseCurrentLocation = () => {
     if (gpsLoading) return;

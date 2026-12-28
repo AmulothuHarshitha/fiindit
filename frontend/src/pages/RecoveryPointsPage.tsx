@@ -24,6 +24,10 @@ import { EmptyState } from "../components/common/EmptyState";
 import { LoadingSkeleton } from "../components/common/LoadingSkeleton";
 import { LocationMap, type MapMarkerPoint } from "../components/common/LocationMap";
 import {
+  LocationAutocompleteInput,
+  type LocationSuggestion,
+} from "../components/common/LocationAutocompleteInput";
+import {
   RecoveryPointLocationPickerMap,
   validateRecoveryPointCoordinates,
 } from "../components/common/RecoveryPointLocationPickerMap";
@@ -78,6 +82,10 @@ export const RecoveryPointsPage: React.FC = () => {
   const [description, setDescription] = useState("");
   const [latitude, setLatitude] = useState("");
   const [longitude, setLongitude] = useState("");
+  const [selectionNotice, setSelectionNotice] = useState<{
+    text: string;
+    key: number;
+  } | null>(null);
   const [isSyntheticDemo, setIsSyntheticDemo] = useState(true);
   const [savingPoint, setSavingPoint] = useState(false);
 
@@ -295,7 +303,21 @@ export const RecoveryPointsPage: React.FC = () => {
     setDescription("");
     setLatitude("");
     setLongitude("");
+    setSelectionNotice(null);
     setIsSyntheticDemo(true);
+  };
+
+  const handleAutocompleteSelect = (suggestion: LocationSuggestion) => {
+    const latStr = suggestion.latitude.toFixed(6);
+    const lonStr = suggestion.longitude.toFixed(6);
+    setLocation(suggestion.fullLabel);
+    setLatitude(latStr);
+    setLongitude(lonStr);
+    setError(null);
+    setSelectionNotice((prev) => ({
+      text: `Selected '${suggestion.placeName}' (${latStr}, ${lonStr}). Map marker and coordinates updated.`,
+      key: (prev?.key ?? 0) + 1,
+    }));
   };
 
   const startEditPoint = (pt: RecoveryPoint) => {
@@ -831,14 +853,13 @@ export const RecoveryPointsPage: React.FC = () => {
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
-            <input
-              type="text"
+            <LocationAutocompleteInput
               required
-              aria-label="Recovery point location"
-              placeholder="Location (e.g., Main Gate Security Office, Vadlamudi)"
-              className="input-field"
+              ariaLabel="Recovery point location"
+              placeholder="Search place, university, bus stand, landmark, or city..."
               value={location}
-              onChange={(e) => setLocation(e.target.value)}
+              onChange={setLocation}
+              onSelectSuggestion={handleAutocompleteSelect}
             />
             <input
               type="number"
@@ -864,6 +885,7 @@ export const RecoveryPointsPage: React.FC = () => {
           <RecoveryPointLocationPickerMap
             latitude={latitude}
             longitude={longitude}
+            externalSelectionNotice={selectionNotice}
             onCoordinatesChange={(latVal, lonVal) => {
               setLatitude(latVal);
               setLongitude(lonVal);

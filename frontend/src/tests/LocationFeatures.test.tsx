@@ -1183,6 +1183,13 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
         screen.getByLabelText(/Recovery point name/i),
         "Central Transit Security Desk"
       );
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue({
+          ok: true,
+          json: async () => [],
+        })
+      );
       await user.type(
         screen.getByLabelText(/Recovery point location/i),
         "Main Concourse, Vijayawada"
@@ -1240,6 +1247,222 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
       expect(latInput.value).toBe("");
       expect(lonInput.value).toBe("");
     } finally {
+      vi.unstubAllGlobals();
+      mapSpy.mockRestore();
+      tileLayerSpy.mockRestore();
+      markerSpy.mockRestore();
+    }
+  });
+
+  it("provides debounced OpenStreetMap location autocomplete, auto-populates coords/address/map marker, handles empty/error states, and preserves saved location when editing", async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem(
+      "findit_user",
+      JSON.stringify({
+        id: 1,
+        full_name: "Admin Coordinator",
+        email: "admin@example.com",
+        role: "admin",
+        is_active: true,
+        created_at: "2026-12-27T08:00:00Z",
+      })
+    );
+
+    const mockSetLatLng = vi.fn();
+    const mockSetView = vi.fn();
+    const mockMarker = {
+      addTo: vi.fn(),
+      setLatLng: mockSetLatLng,
+      on: vi.fn(),
+      remove: vi.fn(),
+      getLatLng: vi.fn(() => ({ lat: 16.2334, lng: 80.5509 })),
+    };
+    mockMarker.addTo.mockReturnValue(mockMarker);
+    const mockMap = {
+      setView: mockSetView,
+      getZoom: vi.fn(() => 4),
+      on: vi.fn(),
+      remove: vi.fn(),
+    };
+
+    const mapSpy = vi.spyOn(L, "map").mockReturnValue(mockMap as unknown as L.Map);
+    const tileLayerSpy = vi
+      .spyOn(L, "tileLayer")
+      .mockReturnValue({ addTo: vi.fn() } as unknown as L.TileLayer);
+    const markerSpy = vi
+      .spyOn(L, "marker")
+      .mockReturnValue(mockMarker as unknown as L.Marker);
+
+    const existingPoint = {
+      id: 5,
+      name: "Vignan Campus Security Gate",
+      location: "Vignan University Main Gate, Vadlamudi, Andhra Pradesh, India",
+      landmark: "Main Gate Security Cabin",
+      latitude: 16.2334,
+      longitude: 80.5509,
+      is_active: true,
+      is_synthetic_demo: false,
+      created_at: "2026-12-28T09:00:00Z",
+    };
+
+    let callIndex = 0;
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      callIndex += 1;
+      if (url.includes("Vignan")) {
+        return {
+          ok: true,
+          json: async () => [
+            {
+              place_id: 1001,
+              name: "Vignan's University",
+              display_name: "Vignan's University, Vadlamudi, Guntur, Andhra Pradesh, India",
+              lat: "16.233412",
+              lon: "80.550945",
+            },
+            {
+              // Invalid (0, 12) candidate from bad upstream data must be filtered out automatically
+              place_id: 1002,
+              name: "Invalid Null Eq",
+              display_name: "Invalid Null Eq, Atlantic",
+              lat: "0",
+              lon: "12",
+            },
+          ],
+        };
+      }
+      if (url.includes("NoSuchPlace")) {
+        return { ok: true, json: async () => [] };
+      }
+      if (url.includes("ErrPlace") || callIndex > 0) {
+        return { ok: false, status: 503, json: async () => ({}) };
+      }
+      return { ok: true, json: async () => [] };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      vi.mocked(recoveryPointService.list).mockResolvedValue([existingPoint]);
+      vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValue([]);
+      vi.mocked(recoveryPointService.update).mockResolvedValueOnce({
+        ...existingPoint,
+        location: "Vignan's University, Vadlamudi, Guntur, Andhra Pradesh, India",
+        latitude: 16.233412,
+        longitude: 80.550945,
+      });
+
+      render(
+        <MemoryRouter initialEntries={["/recovery-points"]}>
+          <AuthProvider>
+            <RecoveryPointsPage />
+          </AuthProvider>
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(
+          screen.getAllByText("Vignan Campus Security Gate").length
+        ).toBeGreaterThanOrEqual(1);
+      });
+
+      const locationInput = screen.getByLabelText(
+        /Recovery point location/i
+      ) as HTMLInputElement;
+      const latInput = screen.getByLabelText(/Recovery point latitude/i) as HTMLInputElement;
+      const lonInput = screen.getByLabelText(/Recovery point longitude/i) as HTMLInputElement;
+      const mapEl = screen.getByTestId("admin-recovery-point-map");
+
+      // 1. Type "Vi" (<3 chars) -> debounced search does NOT fire
+      await user.type(locationInput, "Vi");
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // 2. Empty search result state
+      await user.clear(locationInput);
+      await user.type(locationInput, "NoSuchPlaceXYZ");
+      await waitFor(
+        () => {
+          expect(
+            screen.getByText(/No matching locations found/i)
+          ).toBeInTheDocument();
+        },
+        { timeout: 2000 }
+      );
+
+      // 3. API error state handled gracefully
+      await user.clear(locationInput);
+      await user.type(locationInput, "ErrPlaceXYZ");
+      await waitFor(
+        () => {
+          expect(
+            screen.getByText(/Unable to load OpenStreetMap suggestions right now/i)
+          ).toBeInTheDocument();
+        },
+        { timeout: 2000 }
+      );
+
+      // 4. Real place query -> shows place name + readable address, filters out invalid (0,12)
+      await user.clear(locationInput);
+      await user.type(locationInput, "Vignan");
+      await waitFor(
+        () => {
+          expect(screen.getByText("Vignan's University")).toBeInTheDocument();
+          expect(
+            screen.getByText("Vadlamudi, Guntur, Andhra Pradesh, India")
+          ).toBeInTheDocument();
+        },
+        { timeout: 2000 }
+      );
+      expect(screen.queryByText("Invalid Null Eq")).not.toBeInTheDocument();
+
+      // 5. Clicking a suggestion automatically populates address, lat/lon, moves & zooms map immediately
+      await user.click(screen.getByRole("option", { name: /Vignan's University/i }));
+      expect(locationInput.value).toBe(
+        "Vignan's University, Vadlamudi, Guntur, Andhra Pradesh, India"
+      );
+      expect(latInput.value).toBe("16.233412");
+      expect(lonInput.value).toBe("80.550945");
+      expect(mapEl).toHaveAttribute("data-marker-lat", "16.233412");
+      expect(mapEl).toHaveAttribute("data-marker-lon", "80.550945");
+      expect(mockSetView).toHaveBeenCalledWith([16.233412, 80.550945], 15);
+      expect(
+        screen.getByText(/Selected 'Vignan's University'/i)
+      ).toBeInTheDocument();
+
+      // 6. Editing an existing Recovery Point shows its saved location cleanly without opening unwanted dropdown
+      await user.click(screen.getByRole("button", { name: /Edit Coordinates/i }));
+      expect(locationInput.value).toBe(
+        "Vignan University Main Gate, Vadlamudi, Andhra Pradesh, India"
+      );
+      expect(latInput.value).toBe("16.2334");
+      expect(lonInput.value).toBe("80.5509");
+      expect(mapEl).toHaveAttribute("data-marker-lat", "16.233400");
+      expect(mapEl).toHaveAttribute("data-marker-lon", "80.550900");
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+
+      // Admin can autocomplete a new place while editing and save updates cleanly
+      await user.clear(locationInput);
+      await user.type(locationInput, "Vignan");
+      await waitFor(
+        () => {
+          expect(screen.getByRole("option", { name: /Vignan's University/i })).toBeInTheDocument();
+        },
+        { timeout: 2000 }
+      );
+      await user.click(screen.getByRole("option", { name: /Vignan's University/i }));
+      await user.click(
+        screen.getByRole("button", { name: /Save Recovery Point Changes/i })
+      );
+      await waitFor(() => {
+        expect(recoveryPointService.update).toHaveBeenCalledWith(
+          5,
+          expect.objectContaining({
+            location: "Vignan's University, Vadlamudi, Guntur, Andhra Pradesh, India",
+            latitude: 16.233412,
+            longitude: 80.550945,
+          })
+        );
+      });
+    } finally {
+      vi.unstubAllGlobals();
       mapSpy.mockRestore();
       tileLayerSpy.mockRestore();
       markerSpy.mockRestore();
