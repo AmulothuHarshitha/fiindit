@@ -1,6 +1,9 @@
 # FindIt AI – Intelligent Lost-Item Investigation, Prediction and Recovery Network
 
 **FindIt AI** (OpenVerse '26) helps people recover lost belongings using multimodal AI matching, multilingual report parsing, journey reconstruction, attribute discrimination, explainable AI scoring, and private ownership verification.
+
+
+
 **live demo:** https://20.204.225.166.nip.io
 
 ---
