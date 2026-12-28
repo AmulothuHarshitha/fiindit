@@ -23,6 +23,10 @@ import { AlertBanner } from "../components/common/AlertBanner";
 import { EmptyState } from "../components/common/EmptyState";
 import { LoadingSkeleton } from "../components/common/LoadingSkeleton";
 import { LocationMap, type MapMarkerPoint } from "../components/common/LocationMap";
+import {
+  RecoveryPointLocationPickerMap,
+  validateRecoveryPointCoordinates,
+} from "../components/common/RecoveryPointLocationPickerMap";
 import { QrScannerModal } from "../components/common/QrScannerModal";
 import { StatusBadge } from "../components/common/StatusBadge";
 import { HandoverCoordinationCard } from "../components/matches/HandoverCoordinationCard";
@@ -41,24 +45,7 @@ function toLocalDateTimeInput(iso?: string | null): string {
 }
 
 function isValidCoordinatePair(latRaw: string, lonRaw: string): string | null {
-  if (!latRaw.trim() || !lonRaw.trim()) {
-    return "Both latitude and longitude are required.";
-  }
-  const lat = Number(latRaw);
-  const lon = Number(lonRaw);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-    return "Latitude and longitude must be valid numbers.";
-  }
-  if (lat < -90 || lat > 90) {
-    return "Latitude must be between -90 and 90.";
-  }
-  if (lon < -180 || lon > 180) {
-    return "Longitude must be between -180 and 180.";
-  }
-  if (lat === 0 && lon === 0) {
-    return "Coordinates (0, 0) are not a valid recovery location. Enter accurate coordinates.";
-  }
-  return null;
+  return validateRecoveryPointCoordinates(latRaw, lonRaw).error;
 }
 
 export const RecoveryPointsPage: React.FC = () => {
@@ -874,6 +861,14 @@ export const RecoveryPointsPage: React.FC = () => {
               onChange={(e) => setLongitude(e.target.value)}
             />
           </div>
+          <RecoveryPointLocationPickerMap
+            latitude={latitude}
+            longitude={longitude}
+            onCoordinatesChange={(latVal, lonVal) => {
+              setLatitude(latVal);
+              setLongitude(lonVal);
+            }}
+          />
           <input
             type="text"
             aria-label="Recovery point landmark"

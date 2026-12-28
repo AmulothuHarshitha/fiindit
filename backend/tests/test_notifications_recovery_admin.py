@@ -199,33 +199,21 @@ def test_recovery_point_validation_update_and_mutual_handover_selection(
     ).json()
     admin_h = {"Authorization": f"Bearer {admin_login['access_token']}"}
 
-    # Invalid coordinates (out of range and null-island 0,0) rejected
-    assert (
-        client.post(
-            "/api/v1/recovery-points",
-            headers=admin_h,
-            json={
-                "name": "Invalid Bounds",
-                "location": "Nowhere",
-                "latitude": 95.0,
-                "longitude": 80.5,
-            },
-        ).status_code
-        == 422
-    )
-    assert (
-        client.post(
-            "/api/v1/recovery-points",
-            headers=admin_h,
-            json={
-                "name": "Null Island",
-                "location": "Ocean",
-                "latitude": 0.0,
-                "longitude": 0.0,
-            },
-        ).status_code
-        == 422
-    )
+    # Invalid coordinates (out of range, null-island 0,0, and accidental defaults like 0,12) rejected
+    for bad_lat, bad_lon in [(95.0, 80.5), (0.0, 0.0), (0.0, 12.0), (16.23, 0.0)]:
+        assert (
+            client.post(
+                "/api/v1/recovery-points",
+                headers=admin_h,
+                json={
+                    "name": f"Bad Coords {bad_lat}_{bad_lon}",
+                    "location": "Nowhere",
+                    "latitude": bad_lat,
+                    "longitude": bad_lon,
+                },
+            ).status_code
+            == 422
+        )
 
     # Admin creates two recovery points with accurate landmark coordinates & DEMO DATA flags
     rp1 = client.post(

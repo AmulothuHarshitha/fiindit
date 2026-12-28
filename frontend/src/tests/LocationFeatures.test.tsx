@@ -1,4 +1,5 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import L from "leaflet";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -1050,5 +1051,198 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
         1
       );
     });
+  });
+
+  it("supports admin Use My Current Location, Select Location on Map, live marker sync, and rejects invalid/accidental coordinates like 0,12", async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem(
+      "findit_user",
+      JSON.stringify({
+        id: 1,
+        full_name: "Admin Coordinator",
+        email: "admin@example.com",
+        role: "admin",
+        is_active: true,
+        created_at: "2026-12-27T08:00:00Z",
+      })
+    );
+
+    let capturedMapClick: ((evt: { latlng: { lat: number; lng: number } }) => void) | null =
+      null;
+    const mockSetLatLng = vi.fn();
+    const mockSetView = vi.fn();
+    const mockMarker = {
+      addTo: vi.fn(),
+      setLatLng: mockSetLatLng,
+      on: vi.fn(),
+      remove: vi.fn(),
+      getLatLng: vi.fn(() => ({ lat: 16.2334, lng: 80.5509 })),
+    };
+    mockMarker.addTo.mockReturnValue(mockMarker);
+
+    const mockMap = {
+      setView: mockSetView,
+      getZoom: vi.fn(() => 14),
+      on: vi.fn((event: string, handler: (evt: { latlng: { lat: number; lng: number } }) => void) => {
+        if (event === "click") {
+          capturedMapClick = handler;
+        }
+      }),
+      remove: vi.fn(),
+    };
+
+    const mapSpy = vi.spyOn(L, "map").mockReturnValue(mockMap as unknown as L.Map);
+    const tileLayerSpy = vi
+      .spyOn(L, "tileLayer")
+      .mockReturnValue({ addTo: vi.fn() } as unknown as L.TileLayer);
+    const markerSpy = vi
+      .spyOn(L, "marker")
+      .mockReturnValue(mockMarker as unknown as L.Marker);
+
+    try {
+      const getCurrentPosition = vi.fn((ok) =>
+        ok({ coords: { latitude: 16.506174, longitude: 80.648015, accuracy: 18 } })
+      );
+      Object.defineProperty(navigator, "geolocation", {
+        value: { getCurrentPosition },
+        configurable: true,
+      });
+
+      vi.mocked(recoveryPointService.list).mockResolvedValue([]);
+      vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValue([]);
+      vi.mocked(recoveryPointService.create).mockResolvedValueOnce({
+        id: 77,
+        name: "Central Transit Security Desk",
+        location: "Main Concourse, Vijayawada",
+        landmark: "Beside Ticket Hall",
+        latitude: 16.512345,
+        longitude: 80.623456,
+        is_active: true,
+        is_synthetic_demo: false,
+        created_at: "2026-12-28T09:00:00Z",
+      });
+
+      render(
+        <MemoryRouter initialEntries={["/recovery-points"]}>
+          <AuthProvider>
+            <RecoveryPointsPage />
+          </AuthProvider>
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Add Configurable Recovery Point \(Admin\)/i)
+        ).toBeInTheDocument();
+      });
+
+      // Must NEVER silently request current location on mount
+      expect(getCurrentPosition).not.toHaveBeenCalled();
+
+      const latInput = screen.getByLabelText(/Recovery point latitude/i) as HTMLInputElement;
+      const lonInput = screen.getByLabelText(/Recovery point longitude/i) as HTMLInputElement;
+      const mapEl = screen.getByTestId("admin-recovery-point-map");
+
+      // 1. Click "Use My Current Location" -> requests geolocation, populates inputs, updates map marker
+      await user.click(
+        screen.getByRole("button", { name: /Use My Current Location/i })
+      );
+      expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+      expect(latInput.value).toBe("16.506174");
+      expect(lonInput.value).toBe("80.648015");
+      expect(mapEl).toHaveAttribute("data-marker-lat", "16.506174");
+      expect(mapEl).toHaveAttribute("data-marker-lon", "80.648015");
+      expect(screen.getByText(/Current location captured/i)).toBeInTheDocument();
+
+      // 2. Activate "Select Location on Map" and simulate clicking OpenStreetMap
+      await user.click(
+        screen.getByRole("button", { name: /Select Location on Map/i })
+      );
+      expect(capturedMapClick).toBeTruthy();
+      act(() => {
+        capturedMapClick?.({ latlng: { lat: 16.512345, lng: 80.623456 } });
+      });
+      expect(latInput.value).toBe("16.512345");
+      expect(lonInput.value).toBe("80.623456");
+      expect(mapEl).toHaveAttribute("data-marker-lat", "16.512345");
+      expect(mapEl).toHaveAttribute("data-marker-lon", "80.623456");
+      expect(mockSetLatLng).toHaveBeenCalledWith([16.512345, 80.623456]);
+      expect(screen.getByText(/Map location selected/i)).toBeInTheDocument();
+
+      // 3. Reject accidental default coordinates (0, 12) and do not place marker or call create()
+      await user.clear(latInput);
+      await user.type(latInput, "0");
+      await user.clear(lonInput);
+      await user.type(lonInput, "12");
+      expect(mapEl).not.toHaveAttribute("data-marker-lat");
+      expect(
+        screen.getAllByText(/accidental default coordinate/i).length
+      ).toBeGreaterThanOrEqual(1);
+
+      await user.type(
+        screen.getByLabelText(/Recovery point name/i),
+        "Central Transit Security Desk"
+      );
+      await user.type(
+        screen.getByLabelText(/Recovery point location/i),
+        "Main Concourse, Vijayawada"
+      );
+      await user.click(
+        screen.getByRole("button", { name: /Add Recovery Point/i })
+      );
+      expect(recoveryPointService.create).not.toHaveBeenCalled();
+
+      // 4. Reject out-of-range coordinates (95, 80)
+      await user.clear(latInput);
+      await user.type(latInput, "95");
+      await user.clear(lonInput);
+      await user.type(lonInput, "80");
+      expect(
+        screen.getAllByText(/Latitude must be between -90 and 90/i).length
+      ).toBeGreaterThanOrEqual(1);
+      await user.click(
+        screen.getByRole("button", { name: /Add Recovery Point/i })
+      );
+      expect(recoveryPointService.create).not.toHaveBeenCalled();
+
+      // 5. Enter valid coordinates manually -> updates marker immediately and submits cleanly
+      await user.clear(latInput);
+      await user.type(latInput, "16.512345");
+      await user.clear(lonInput);
+      await user.type(lonInput, "80.623456");
+      expect(mapEl).toHaveAttribute("data-marker-lat", "16.512345");
+      expect(mapEl).toHaveAttribute("data-marker-lon", "80.623456");
+
+      await user.click(
+        screen.getByRole("button", { name: /Add Recovery Point/i })
+      );
+      await waitFor(() => {
+        expect(recoveryPointService.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            name: "Central Transit Security Desk",
+            location: "Main Concourse, Vijayawada",
+            latitude: 16.512345,
+            longitude: 80.623456,
+          })
+        );
+      });
+
+      // 6. Denied permission shows error and never overwrites coordinates with defaults
+      const deniedGeo = vi.fn((_ok, err) => err({ code: 1 }));
+      Object.defineProperty(navigator, "geolocation", {
+        value: { getCurrentPosition: deniedGeo },
+        configurable: true,
+      });
+      await user.click(
+        screen.getByRole("button", { name: /Use My Current Location/i })
+      );
+      expect(screen.getByText(/Location permission denied/i)).toBeInTheDocument();
+      expect(latInput.value).toBe("");
+      expect(lonInput.value).toBe("");
+    } finally {
+      mapSpy.mockRestore();
+      tileLayerSpy.mockRestore();
+      markerSpy.mockRestore();
+    }
   });
 });

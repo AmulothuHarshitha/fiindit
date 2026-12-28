@@ -202,14 +202,14 @@ def _build_participants(
 def build_google_maps_url(
     latitude: Optional[float], longitude: Optional[float]
 ) -> Optional[str]:
-    """Return a Google Maps directions URL only for valid non-null, non-(0,0) coordinates."""
+    """Return a Google Maps directions URL only for valid non-null, non-zero coordinates."""
     if latitude is None or longitude is None:
         return None
     if not (math.isfinite(latitude) and math.isfinite(longitude)):
         return None
     if not (-90.0 <= latitude <= 90.0 and -180.0 <= longitude <= 180.0):
         return None
-    if latitude == 0.0 and longitude == 0.0:
+    if latitude == 0.0 or longitude == 0.0:
         return None
     return f"https://www.google.com/maps/dir/?api=1&destination={latitude},{longitude}"
 

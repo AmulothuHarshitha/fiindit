@@ -17,6 +17,11 @@ def _validate_coordinates_pair(lat: float, lon: float) -> None:
         raise ValueError(
             "Coordinates (0, 0) are not a valid recovery point location; enter accurate coordinates."
         )
+    if lat == 0.0 or lon == 0.0:
+        raise ValueError(
+            f"Coordinates ({lat:g}, {lon:g}) appear to be an accidental default coordinate; "
+            "enter accurate non-zero coordinates or select the location on the map."
+        )
 
 
 class RecoveryPointCreateRequest(BaseModel):
