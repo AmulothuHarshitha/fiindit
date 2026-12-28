@@ -1,13 +1,22 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Download, Lock, MapPin, QrCode, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Download, Edit3, Lock, MapPin, QrCode, ShieldAlert } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { useOptionalAuth } from "../context/AuthContext";
+import { useResolvedRecoveryPoint } from "../hooks/useResolvedRecoveryPoints";
 import { recoveryPointService } from "../services/recoveryPointService";
 import type { MatchHandoverContext, RecoveryPoint } from "../types";
 import { AlertBanner } from "../components/common/AlertBanner";
 import { LoadingSkeleton } from "../components/common/LoadingSkeleton";
+import {
+  LocationAutocompleteInput,
+  type LocationSuggestion,
+} from "../components/common/LocationAutocompleteInput";
 import { LocationMap } from "../components/common/LocationMap";
+import {
+  RecoveryPointLocationPickerMap,
+  validateRecoveryPointCoordinates,
+} from "../components/common/RecoveryPointLocationPickerMap";
 import { StatusBadge } from "../components/common/StatusBadge";
 import { HandoverCoordinationCard } from "../components/matches/HandoverCoordinationCard";
 import { parseApiError } from "../utils/error";
@@ -15,12 +24,14 @@ import {
   buildRecoveryPointDestinationUrl,
   resolvePublicAppOrigin,
 } from "../utils/qr";
+import { isValidCoordinatePoint } from "../utils/routing";
 
 export const RecoveryPointDetailPage: React.FC = () => {
   const { pointId } = useParams();
   const numericId = Number(pointId);
   const auth = useOptionalAuth();
   const isAuthenticated = auth?.isAuthenticated ?? false;
+  const isAdmin = auth?.user?.role === "admin";
 
   const [point, setPoint] = useState<RecoveryPoint | null>(null);
   const [handovers, setHandovers] = useState<MatchHandoverContext[]>([]);
@@ -28,6 +39,21 @@ export const RecoveryPointDetailPage: React.FC = () => {
   const [handoverNotice, setHandoverNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Admin inline Edit Location panel state
+  const [editingLocation, setEditingLocation] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editLocation, setEditLocation] = useState("");
+  const [editLandmark, setEditLandmark] = useState("");
+  const [editLat, setEditLat] = useState("");
+  const [editLon, setEditLon] = useState("");
+  const [editNotice, setEditNotice] = useState<{ text: string; key: number } | null>(
+    null
+  );
+  const [savingLocation, setSavingLocation] = useState(false);
+
+  const { loading: geocodingLoading, resolution: coordResolution } =
+    useResolvedRecoveryPoint(point);
 
   const loadDetails = useCallback(async () => {
     if (!numericId) {
@@ -97,6 +123,90 @@ export const RecoveryPointDetailPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const openEditLocation = () => {
+    if (!point || !isAdmin) return;
+    setEditName(point.name);
+    setEditLocation(point.location);
+    setEditLandmark(point.landmark || "");
+    const hasSaved = isValidCoordinatePoint(point.latitude, point.longitude);
+    if (hasSaved) {
+      setEditLat(String(point.latitude));
+      setEditLon(String(point.longitude));
+      setEditNotice(null);
+    } else if (
+      coordResolution?.status === "geocoded" &&
+      coordResolution.latitude !== null &&
+      coordResolution.longitude !== null
+    ) {
+      setEditLat(coordResolution.latitude.toFixed(6));
+      setEditLon(coordResolution.longitude.toFixed(6));
+      setEditNotice({
+        text: `Pre-filled OpenStreetMap geocoded suggestion (${coordResolution.latitude.toFixed(
+          4
+        )}, ${coordResolution.longitude.toFixed(4)}). Review and click Save Location to persist.`,
+        key: 1,
+      });
+    } else {
+      setEditLat("");
+      setEditLon("");
+      setEditNotice(null);
+    }
+    setEditingLocation(true);
+    setError(null);
+    setHandoverNotice(null);
+  };
+
+  const handleEditAutocompleteSelect = (suggestion: LocationSuggestion) => {
+    const latStr = suggestion.latitude.toFixed(6);
+    const lonStr = suggestion.longitude.toFixed(6);
+    setEditLocation(suggestion.fullLabel);
+    setEditLat(latStr);
+    setEditLon(lonStr);
+    setEditNotice((prev) => ({
+      text: `Selected '${suggestion.placeName}' (${latStr}, ${lonStr}). Click Save Location to persist.`,
+      key: (prev?.key ?? 0) + 1,
+    }));
+  };
+
+  const handleSaveEditedLocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!point || !isAdmin || savingLocation) return;
+
+    const coordCheck = validateRecoveryPointCoordinates(editLat, editLon);
+    if (!coordCheck.valid || coordCheck.latitude === undefined || coordCheck.longitude === undefined) {
+      setError(coordCheck.error || "Enter valid recovery point coordinates.");
+      return;
+    }
+
+    setSavingLocation(true);
+    setError(null);
+    setHandoverNotice(null);
+    try {
+      const updated = await recoveryPointService.update(point.id, {
+        name: editName.trim() || point.name,
+        location: editLocation.trim(),
+        landmark: editLandmark.trim() || undefined,
+        latitude: coordCheck.latitude,
+        longitude: coordCheck.longitude,
+      });
+      setPoint(updated);
+      setEditingLocation(false);
+      setHandoverNotice(
+        `Saved verified coordinates (${updated.latitude.toFixed(4)}, ${updated.longitude.toFixed(4)}) for '${updated.name}'.`
+      );
+      if (isAuthenticated) {
+        const ctxs = await recoveryPointService
+          .listHandoverContexts(updated.id)
+          .catch(() => [] as MatchHandoverContext[]);
+        setHandovers(ctxs);
+      }
+    } catch (err) {
+      setError(parseApiError(err).message);
+    } finally {
+      setSavingLocation(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="mx-auto max-w-4xl p-6 space-y-4">
@@ -128,6 +238,23 @@ export const RecoveryPointDetailPage: React.FC = () => {
   );
   const scanDestination = destResolution.url;
   const canonicalPayload = `findit://recovery-points/${point.id}`;
+
+  const hasSavedValidCoords = isValidCoordinatePoint(point.latitude, point.longitude);
+  const displayLat = hasSavedValidCoords
+    ? point.latitude
+    : coordResolution?.status === "geocoded"
+    ? coordResolution.latitude
+    : null;
+  const displayLon = hasSavedValidCoords
+    ? point.longitude
+    : coordResolution?.status === "geocoded"
+    ? coordResolution.longitude
+    : null;
+  const isUsingGeocodedFallback =
+    !hasSavedValidCoords &&
+    displayLat !== null &&
+    displayLon !== null &&
+    coordResolution?.status === "geocoded";
 
   return (
     <div className="mx-auto max-w-4xl p-6 space-y-6">
@@ -166,9 +293,37 @@ export const RecoveryPointDetailPage: React.FC = () => {
           {point.description && (
             <p className="text-sm text-slate-600">{point.description}</p>
           )}
-          <p className="text-xs text-slate-500">
-            Coordinates: {point.latitude.toFixed(4)}, {point.longitude.toFixed(4)}
-          </p>
+          {hasSavedValidCoords ? (
+            <p className="text-xs text-slate-500">
+              Coordinates: {point.latitude.toFixed(4)}, {point.longitude.toFixed(4)}
+            </p>
+          ) : isUsingGeocodedFallback && displayLat !== null && displayLon !== null ? (
+            <p className="text-xs text-amber-800">
+              Saved coordinates invalid ({point.latitude.toFixed(4)},{" "}
+              {point.longitude.toFixed(4)}) &bull; OpenStreetMap geocoded:{" "}
+              <strong>
+                {displayLat.toFixed(4)}, {displayLon.toFixed(4)}
+              </strong>
+              {coordResolution?.placeName ? ` (${coordResolution.placeName})` : ""}
+            </p>
+          ) : (
+            <p className="text-xs text-amber-800">
+              Saved coordinates invalid or missing ({point.latitude.toFixed(4)},{" "}
+              {point.longitude.toFixed(4)}).
+            </p>
+          )}
+          {isAdmin && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={openEditLocation}
+                className="btn-secondary text-xs"
+              >
+                <Edit3 className="h-3.5 w-3.5 text-[#6D28D9]" />
+                Edit Location
+              </button>
+            </div>
+          )}
 
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
             <p className="flex items-center gap-1.5 font-bold">
@@ -221,6 +376,87 @@ export const RecoveryPointDetailPage: React.FC = () => {
         </div>
       </div>
 
+      {isAdmin && editingLocation && (
+        <form onSubmit={handleSaveEditedLocation} className="card space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[#141236]">
+              Edit Recovery Point Location (Admin)
+            </h2>
+            <button
+              type="button"
+              onClick={() => setEditingLocation(false)}
+              className="text-xs font-semibold text-slate-600 hover:underline"
+            >
+              Cancel
+            </button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <input
+              type="text"
+              required
+              aria-label="Recovery point name"
+              className="input-field"
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+            />
+            <LocationAutocompleteInput
+              required
+              ariaLabel="Recovery point location"
+              value={editLocation}
+              onChange={setEditLocation}
+              onSelectSuggestion={handleEditAutocompleteSelect}
+            />
+            <input
+              type="number"
+              step="any"
+              required
+              aria-label="Recovery point latitude"
+              className="input-field"
+              value={editLat}
+              onChange={(e) => setEditLat(e.target.value)}
+            />
+            <input
+              type="number"
+              step="any"
+              required
+              aria-label="Recovery point longitude"
+              className="input-field"
+              value={editLon}
+              onChange={(e) => setEditLon(e.target.value)}
+            />
+          </div>
+          <RecoveryPointLocationPickerMap
+            latitude={editLat}
+            longitude={editLon}
+            externalSelectionNotice={editNotice}
+            onCoordinatesChange={(latVal, lonVal) => {
+              setEditLat(latVal);
+              setEditLon(lonVal);
+            }}
+          />
+          <input
+            type="text"
+            aria-label="Recovery point landmark"
+            placeholder="Landmark (optional)"
+            className="input-field"
+            value={editLandmark}
+            onChange={(e) => setEditLandmark(e.target.value)}
+          />
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" disabled={savingLocation} className="btn-primary text-xs">
+              {savingLocation ? "Saving..." : "Save Location"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditingLocation(false)}
+              className="btn-secondary text-xs"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
       {/* Private Handover Coordination: strictly requires authenticated match participation */}
       <section className="card space-y-4">
         <div className="flex items-center gap-2">
@@ -256,8 +492,22 @@ export const RecoveryPointDetailPage: React.FC = () => {
                   matchId: h.match_id,
                   pointName: h.selected_recovery_point?.name || point.name,
                   pointLocation: h.selected_recovery_point?.location || point.location,
-                  pointLatitude: h.selected_recovery_point?.latitude ?? point.latitude,
-                  pointLongitude: h.selected_recovery_point?.longitude ?? point.longitude,
+                  pointLatitude:
+                    h.selected_recovery_point &&
+                    isValidCoordinatePoint(
+                      h.selected_recovery_point.latitude,
+                      h.selected_recovery_point.longitude
+                    )
+                      ? h.selected_recovery_point.latitude
+                      : displayLat,
+                  pointLongitude:
+                    h.selected_recovery_point &&
+                    isValidCoordinatePoint(
+                      h.selected_recovery_point.latitude,
+                      h.selected_recovery_point.longitude
+                    )
+                      ? h.selected_recovery_point.longitude
+                      : displayLon,
                   isSyntheticDemo:
                     h.selected_recovery_point?.is_synthetic_demo ?? point.is_synthetic_demo,
                   mutuallyAgreed: h.mutually_agreed,
@@ -276,20 +526,66 @@ export const RecoveryPointDetailPage: React.FC = () => {
       </section>
 
       <section className="card space-y-3">
-        <h2 className="text-base font-bold text-[#141236]">
-          Recovery Point Location (OpenStreetMap)
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-bold text-[#141236]">
+            Recovery Point Location (OpenStreetMap)
+          </h2>
+          {isUsingGeocodedFallback && (
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+              Geocoded from OpenStreetMap
+            </span>
+          )}
+        </div>
+
+        {geocodingLoading && !hasSavedValidCoords && (
+          <AlertBanner
+            variant="info"
+            message="Resolving OpenStreetMap location from the saved recovery point address and name..."
+          />
+        )}
+
+        {isUsingGeocodedFallback && coordResolution?.message && (
+          <AlertBanner
+            variant="warning"
+            message={`${coordResolution.message} Saved database coordinates (${point.latitude.toFixed(
+              4
+            )}, ${point.longitude.toFixed(
+              4
+            )}) appear invalid — an authorized admin should update them via Edit Location.`}
+          />
+        )}
+
+        {!geocodingLoading &&
+          !hasSavedValidCoords &&
+          (coordResolution?.status === "not_found" ||
+            coordResolution?.status === "error") && (
+            <AlertBanner
+              variant="warning"
+              message={
+                coordResolution.message ||
+                "No matching location was returned by OpenStreetMap geocoding for this address."
+              }
+            />
+          )}
+
         <LocationMap
-          points={[
-            {
-              label: point.name,
-              locationName: point.location,
-              latitude: point.latitude,
-              longitude: point.longitude,
-              role: "recovery",
-              isApproximate: false,
-            },
-          ]}
+          points={
+            displayLat !== null && displayLon !== null
+              ? [
+                  {
+                    label: point.name,
+                    locationName:
+                      isUsingGeocodedFallback && coordResolution?.address
+                        ? `${point.location} — ${coordResolution.address}`
+                        : point.location,
+                    latitude: displayLat,
+                    longitude: displayLon,
+                    role: "recovery",
+                    isApproximate: isUsingGeocodedFallback,
+                  },
+                ]
+              : []
+          }
           heightClass="h-72"
         />
       </section>

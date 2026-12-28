@@ -16,6 +16,7 @@ import {
 import { QRCodeSVG } from "qrcode.react";
 import { useAuth } from "../context/AuthContext";
 import { useRealtimeSync } from "../hooks/useRealtimeSync";
+import { useResolvedRecoveryPointsMap } from "../hooks/useResolvedRecoveryPoints";
 import { chatService } from "../services/chatService";
 import { recoveryPointService } from "../services/recoveryPointService";
 import type { MatchHandoverContext, RecoveryPoint } from "../types";
@@ -39,6 +40,7 @@ import {
   buildRecoveryPointDestinationUrl,
   resolvePublicAppOrigin,
 } from "../utils/qr";
+import { isValidCoordinatePoint } from "../utils/routing";
 
 function toLocalDateTimeInput(iso?: string | null): string {
   if (!iso) return "";
@@ -196,6 +198,19 @@ export const RecoveryPointsPage: React.FC = () => {
 
   const activeHandover =
     handovers.find((h) => h.match_id === activeMatchId) || null;
+
+  const recoveryPointsToResolve = React.useMemo(() => {
+    const list = [...points];
+    if (
+      activeHandover?.selected_recovery_point &&
+      !list.some((p) => p.id === activeHandover.selected_recovery_point!.id)
+    ) {
+      list.push(activeHandover.selected_recovery_point);
+    }
+    return list;
+  }, [points, activeHandover?.selected_recovery_point]);
+
+  const resolvedPointsMap = useResolvedRecoveryPointsMap(recoveryPointsToResolve);
 
   const handleMatchSwitch = (newMatchId: number) => {
     setActiveMatchId(newMatchId);
@@ -459,25 +474,37 @@ export const RecoveryPointsPage: React.FC = () => {
 
     if (activeHandover.selected_recovery_point) {
       const rp = activeHandover.selected_recovery_point;
-      mapPoints.push({
-        label: `Selected Recovery Point: ${rp.name}`,
-        locationName: rp.location,
-        latitude: rp.latitude,
-        longitude: rp.longitude,
-        role: "recovery",
-        isApproximate: false,
-      });
+      const savedOk = isValidCoordinatePoint(rp.latitude, rp.longitude);
+      const geo = !savedOk ? resolvedPointsMap[String(rp.id)] : undefined;
+      const rpLat = savedOk ? rp.latitude : geo?.latitude ?? null;
+      const rpLon = savedOk ? rp.longitude : geo?.longitude ?? null;
+      if (rpLat !== null && rpLon !== null) {
+        mapPoints.push({
+          label: `Selected Recovery Point: ${rp.name}`,
+          locationName: rp.location,
+          latitude: rpLat,
+          longitude: rpLon,
+          role: "recovery",
+          isApproximate: !savedOk,
+        });
+      }
     }
   } else {
     points.forEach((pt) => {
-      mapPoints.push({
-        label: pt.name,
-        locationName: pt.location,
-        latitude: pt.latitude,
-        longitude: pt.longitude,
-        role: "recovery",
-        isApproximate: false,
-      });
+      const savedOk = isValidCoordinatePoint(pt.latitude, pt.longitude);
+      const geo = !savedOk ? resolvedPointsMap[String(pt.id)] : undefined;
+      const ptLat = savedOk ? pt.latitude : geo?.latitude ?? null;
+      const ptLon = savedOk ? pt.longitude : geo?.longitude ?? null;
+      if (ptLat !== null && ptLon !== null) {
+        mapPoints.push({
+          label: pt.name,
+          locationName: pt.location,
+          latitude: ptLat,
+          longitude: ptLon,
+          role: "recovery",
+          isApproximate: !savedOk,
+        });
+      }
     });
   }
 
@@ -1087,7 +1114,7 @@ export const RecoveryPointsPage: React.FC = () => {
                           className="btn-secondary flex-1 text-xs"
                         >
                           <Edit3 className="h-3.5 w-3.5" />
-                          Edit Coordinates
+                          Edit Location
                         </button>
                         <button
                           type="button"

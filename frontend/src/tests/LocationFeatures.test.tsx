@@ -1429,7 +1429,7 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
       ).toBeInTheDocument();
 
       // 6. Editing an existing Recovery Point shows its saved location cleanly without opening unwanted dropdown
-      await user.click(screen.getByRole("button", { name: /Edit Coordinates/i }));
+      await user.click(screen.getByRole("button", { name: /Edit Location/i }));
       expect(locationInput.value).toBe(
         "Vignan University Main Gate, Vadlamudi, Andhra Pradesh, India"
       );
@@ -1774,6 +1774,243 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
       tileLayerSpy.mockRestore();
       markerSpy.mockRestore();
       polylineSpy.mockRestore();
+    }
+  });
+
+  it("geocodes Recovery Point with invalid (0,12) coords using OpenStreetMap, handles failed geocoding, and lets Admin Edit Location with LocationAutocompleteInput", async () => {
+    const user = userEvent.setup();
+    clearRouteCache();
+
+    const mockMap = {
+      setView: vi.fn(),
+      panTo: vi.fn(),
+      getZoom: vi.fn(() => 4),
+      on: vi.fn(),
+      remove: vi.fn(),
+      fitBounds: vi.fn(),
+    };
+    const mockMarker = {
+      addTo: vi.fn(),
+      setLatLng: vi.fn(),
+      on: vi.fn(),
+      remove: vi.fn(),
+      bindPopup: vi.fn(),
+      getLatLng: vi.fn(() => ({ lat: 16.231547, lng: 80.552612 })),
+    };
+    mockMarker.addTo.mockReturnValue(mockMarker);
+
+    const mapSpy = vi.spyOn(L, "map").mockReturnValue(mockMap as unknown as L.Map);
+    const tileLayerSpy = vi
+      .spyOn(L, "tileLayer")
+      .mockReturnValue({ addTo: vi.fn() } as unknown as L.TileLayer);
+    const markerSpy = vi
+      .spyOn(L, "marker")
+      .mockReturnValue(mockMarker as unknown as L.Marker);
+
+    try {
+      // 1. Public unauthenticated user views Recovery Point #1 with legacy (0, 12) coords
+      //    Geocoding finds real OpenStreetMap coordinates and displays map; NO Edit Location button for public user
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation(async (url: string) => {
+          if (url.includes("main%20gate") || url.includes("vignan%20university%2C")) {
+            return { ok: true, json: async () => [] };
+          }
+          if (url.includes("vignan%20university")) {
+            return {
+              ok: true,
+              json: async () => [
+                {
+                  place_id: 501,
+                  name: "Vignan Group Of Institutions",
+                  display_name:
+                    "Vignan Group Of Institutions, Vadlamudi, Guntur, Andhra Pradesh, India",
+                  lat: "16.2315471",
+                  lon: "80.5526116",
+                },
+              ],
+            };
+          }
+          return { ok: true, json: async () => [] };
+        })
+      );
+
+      const legacyPoint = {
+        id: 1,
+        name: "vignan university",
+        description: null,
+        location: "main gate , vadlmudi",
+        landmark: "beside bishmallah",
+        latitude: 0.0,
+        longitude: 12.0,
+        qr_code_path: null,
+        qr_destination_url: "https://20.204.225.166.nip.io/recovery-points/1",
+        is_active: true,
+        is_synthetic_demo: true,
+        created_at: "2026-12-28T07:28:18Z",
+      };
+      vi.mocked(recoveryPointService.getById).mockResolvedValueOnce(legacyPoint);
+
+      render(
+        <MemoryRouter initialEntries={["/recovery-points/1"]}>
+          <AuthProvider>
+            <Routes>
+              <Route
+                path="/recovery-points/:pointId"
+                element={<RecoveryPointDetailPage />}
+              />
+            </Routes>
+          </AuthProvider>
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId("location-map-container")).toBeInTheDocument();
+        expect(
+          screen.getByText(/Geocoded from OpenStreetMap/i)
+        ).toBeInTheDocument();
+        expect(screen.getAllByText(/16\.2315, 80\.5526/i).length).toBeGreaterThanOrEqual(
+          1
+        );
+      });
+      expect(
+        screen.queryByRole("button", { name: /Edit Location/i })
+      ).not.toBeInTheDocument();
+
+      cleanup();
+      clearRouteCache();
+
+      // 2. When OpenStreetMap geocoding returns NO results -> clear message & no fabricated map pin
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue({ ok: true, json: async () => [] })
+      );
+      vi.mocked(recoveryPointService.getById).mockResolvedValueOnce({
+        ...legacyPoint,
+        id: 2,
+        name: "Unknown Unlisted Spot",
+        location: "Nowhere Alley",
+      });
+
+      render(
+        <MemoryRouter initialEntries={["/recovery-points/2"]}>
+          <AuthProvider>
+            <Routes>
+              <Route
+                path="/recovery-points/:pointId"
+                element={<RecoveryPointDetailPage />}
+              />
+            </Routes>
+          </AuthProvider>
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/No matching location was returned by OpenStreetMap/i)
+        ).toBeInTheDocument();
+        expect(screen.getByText(/Map Coordinates Not Provided/i)).toBeInTheDocument();
+      });
+
+      cleanup();
+      clearRouteCache();
+
+      // 3. Authorized Admin opens /recovery-points/1 -> clicks Edit Location, uses LocationAutocompleteInput, saves corrected coords
+      sessionStorage.setItem(
+        "findit_user",
+        JSON.stringify({
+          id: 1,
+          full_name: "Admin Coordinator",
+          email: "admin@example.com",
+          role: "admin",
+          is_active: true,
+          created_at: "2026-12-27T08:00:00Z",
+        })
+      );
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation(async (url: string) => {
+          if (url.includes("Vadlamudi")) {
+            return {
+              ok: true,
+              json: async () => [
+                {
+                  place_id: 601,
+                  name: "Vignan University Main Gate",
+                  display_name:
+                    "Vignan University Main Gate, Vadlamudi, Guntur, Andhra Pradesh, India",
+                  lat: "16.233400",
+                  lon: "80.550900",
+                },
+              ],
+            };
+          }
+          return { ok: true, json: async () => [] };
+        })
+      );
+
+      vi.mocked(recoveryPointService.getById).mockResolvedValueOnce(legacyPoint);
+      vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValueOnce([]);
+      vi.mocked(recoveryPointService.update).mockResolvedValueOnce({
+        ...legacyPoint,
+        location: "Vignan University Main Gate, Vadlamudi, Guntur, Andhra Pradesh, India",
+        latitude: 16.2334,
+        longitude: 80.5509,
+      });
+
+      render(
+        <MemoryRouter initialEntries={["/recovery-points/1"]}>
+          <AuthProvider>
+            <Routes>
+              <Route
+                path="/recovery-points/:pointId"
+                element={<RecoveryPointDetailPage />}
+              />
+            </Routes>
+          </AuthProvider>
+        </MemoryRouter>
+      );
+
+      const editBtn = await screen.findByRole("button", { name: /Edit Location/i });
+      await user.click(editBtn);
+
+      const locInput = screen.getByLabelText(/Recovery point location/i);
+      await user.clear(locInput);
+      await user.type(locInput, "Vadlamudi");
+      await waitFor(
+        () => {
+          expect(
+            screen.getByRole("option", { name: /Vignan University Main Gate/i })
+          ).toBeInTheDocument();
+        },
+        { timeout: 2000 }
+      );
+      await user.click(
+        screen.getByRole("option", { name: /Vignan University Main Gate/i })
+      );
+
+      await user.click(screen.getByRole("button", { name: /Save Location/i }));
+
+      await waitFor(() => {
+        expect(recoveryPointService.update).toHaveBeenCalledWith(
+          1,
+          expect.objectContaining({
+            location:
+              "Vignan University Main Gate, Vadlamudi, Guntur, Andhra Pradesh, India",
+            latitude: 16.2334,
+            longitude: 80.5509,
+          })
+        );
+        expect(
+          screen.getByText(/Coordinates: 16\.2334, 80\.5509/i)
+        ).toBeInTheDocument();
+        expect(screen.getByTestId("location-map-container")).toBeInTheDocument();
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      mapSpy.mockRestore();
+      tileLayerSpy.mockRestore();
+      markerSpy.mockRestore();
     }
   });
 });

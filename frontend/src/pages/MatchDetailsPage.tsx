@@ -7,6 +7,7 @@ import { chatService } from "../services/chatService";
 import { recoveryPointService } from "../services/recoveryPointService";
 import { useOptionalAuth } from "../context/AuthContext";
 import { useRealtimeSync } from "../hooks/useRealtimeSync";
+import { useResolvedRecoveryPoint } from "../hooks/useResolvedRecoveryPoints";
 import type { Item, MatchHandoverContext, MatchItemSummary } from "../types";
 import { AlertBanner } from "../components/common/AlertBanner";
 import { AuthImage } from "../components/common/AuthImage";
@@ -175,6 +176,27 @@ export const MatchDetailsPage: React.FC = () => {
     onChatUpdate: loadChatUnread,
   });
 
+  const selectedRpForResolve = handoverCtx?.selected_recovery_point
+    ? {
+        id: handoverCtx.selected_recovery_point.id,
+        name: handoverCtx.selected_recovery_point.name,
+        location: handoverCtx.selected_recovery_point.location,
+        latitude: handoverCtx.selected_recovery_point.latitude,
+        longitude: handoverCtx.selected_recovery_point.longitude,
+      }
+    : match?.handover?.selected_recovery_point_id
+    ? {
+        id: match.handover.selected_recovery_point_id,
+        name: match.handover.recovery_point_name,
+        location: match.handover.recovery_point_location,
+        latitude: match.handover.recovery_point_latitude,
+        longitude: match.handover.recovery_point_longitude,
+      }
+    : null;
+
+  const { resolution: rpResolution } =
+    useResolvedRecoveryPoint(selectedRpForResolve);
+
   if (loading) {
     return (
       <div className="mx-auto max-w-4xl space-y-4">
@@ -291,15 +313,27 @@ export const MatchDetailsPage: React.FC = () => {
   const rpLocation =
     selectedRp?.location || match.handover?.recovery_point_location;
 
-  // Only plot the match's explicitly selected Recovery/Handover Point when coordinates are valid.
-  if (rpId && isValidCoordinatePoint(rpLat, rpLon)) {
+  // Only plot the match's explicitly selected Recovery/Handover Point when saved or valid geocoded coordinates exist.
+  const hasSavedRpCoords = Boolean(rpId && isValidCoordinatePoint(rpLat, rpLon));
+  const resolvedRpLat = hasSavedRpCoords
+    ? rpLat!
+    : rpResolution?.status === "geocoded"
+    ? rpResolution.latitude
+    : null;
+  const resolvedRpLon = hasSavedRpCoords
+    ? rpLon!
+    : rpResolution?.status === "geocoded"
+    ? rpResolution.longitude
+    : null;
+
+  if (rpId && resolvedRpLat !== null && resolvedRpLon !== null) {
     recoveryPoint = {
       label: `Selected Handover Point: ${rpName || "Recovery Point"}`,
       locationName: rpLocation,
-      latitude: rpLat!,
-      longitude: rpLon!,
+      latitude: resolvedRpLat,
+      longitude: resolvedRpLon,
       role: "recovery",
-      isApproximate: false,
+      isApproximate: !hasSavedRpCoords,
     };
     mapPoints.push(recoveryPoint);
   }
