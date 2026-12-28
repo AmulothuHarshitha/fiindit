@@ -1,8 +1,8 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import L from "leaflet";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import L from "leaflet";
 import { ReportLostPage } from "../pages/ReportLostPage";
 import { ReportFoundPage } from "../pages/ReportFoundPage";
 import { MatchDetailsPage } from "../pages/MatchDetailsPage";
@@ -17,6 +17,7 @@ import {
   buildRecoveryPointDestinationUrl,
   resolvePublicAppOrigin,
 } from "../utils/qr";
+import { clearRouteCache } from "../utils/routing";
 
 vi.mock("../services/authService", () => ({
   authService: {
@@ -1466,6 +1467,313 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
       mapSpy.mockRestore();
       tileLayerSpy.mockRestore();
       markerSpy.mockRestore();
+    }
+  });
+
+  it("supports Lost & Found location autocomplete with map marker sync and renders real OSRM routes on MatchDetailsPage including verified Recovery Point route and unavailable fallback", async () => {
+    const user = userEvent.setup();
+    clearRouteCache();
+
+    // 1. Lost & Found reporting forms autocomplete + map marker + invalid (0,12) rejection
+    const mockMap = {
+      setView: vi.fn(),
+      panTo: vi.fn(),
+      getZoom: vi.fn(() => 4),
+      on: vi.fn(),
+      remove: vi.fn(),
+      fitBounds: vi.fn(),
+    };
+    const mockMarker = {
+      addTo: vi.fn(),
+      setLatLng: vi.fn(),
+      on: vi.fn(),
+      remove: vi.fn(),
+      bindPopup: vi.fn(),
+      getLatLng: vi.fn(() => ({ lat: 16.2334, lng: 80.5509 })),
+    };
+    mockMarker.addTo.mockReturnValue(mockMarker);
+    const mockPolyline = { addTo: vi.fn() };
+    mockPolyline.addTo.mockReturnValue(mockPolyline);
+
+    const mapSpy = vi.spyOn(L, "map").mockReturnValue(mockMap as unknown as L.Map);
+    const tileLayerSpy = vi
+      .spyOn(L, "tileLayer")
+      .mockReturnValue({ addTo: vi.fn() } as unknown as L.TileLayer);
+    const markerSpy = vi
+      .spyOn(L, "marker")
+      .mockReturnValue(mockMarker as unknown as L.Marker);
+    const polylineSpy = vi
+      .spyOn(L, "polyline")
+      .mockReturnValue(mockPolyline as unknown as L.Polyline);
+
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes("nominatim.openstreetmap.org") && url.includes("Vignan")) {
+        return {
+          ok: true,
+          json: async () => [
+            {
+              place_id: 201,
+              name: "Vignan University Gate",
+              display_name: "Vignan University Gate, Vadlamudi, Guntur, India",
+              lat: "16.233400",
+              lon: "80.550900",
+            },
+          ],
+        };
+      }
+      if (url.includes("router.project-osrm.org/route/v1/driving/80.5509,16.2334;80.616,16.509")) {
+        return {
+          ok: true,
+          json: async () => ({
+            code: "Ok",
+            routes: [
+              {
+                distance: 34200,
+                duration: 2700,
+                geometry: {
+                  type: "LineString",
+                  coordinates: [
+                    [80.5509, 16.2334],
+                    [80.585, 16.37],
+                    [80.616, 16.509],
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+      if (url.includes("router.project-osrm.org/route/v1/driving/80.5509,16.2334;80.6156,16.5089")) {
+        return {
+          ok: true,
+          json: async () => ({
+            code: "Ok",
+            routes: [
+              {
+                distance: 33900,
+                duration: 2580,
+                geometry: {
+                  type: "LineString",
+                  coordinates: [
+                    [80.5509, 16.2334],
+                    [80.6, 16.4],
+                    [80.6156, 16.5089],
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+      if (url.includes("router.project-osrm.org")) {
+        return { ok: false, status: 503, json: async () => ({}) };
+      }
+      return { ok: true, json: async () => [] };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      vi.mocked(itemService.createFound).mockResolvedValueOnce({
+        id: 202,
+        owner_id: 2,
+        report_type: "found",
+        item_name: "Black Backpack",
+        category: "bag",
+        description: "Found near gate",
+        identifying_features: {},
+        has_image: false,
+        has_private_verification: false,
+        location: "Vignan University Gate, Vadlamudi, Guntur, India",
+        latitude: 16.2334,
+        longitude: 80.5509,
+        reported_at: "2026-12-28T09:00:00Z",
+        status: "active",
+        created_at: "2026-12-28T09:00:00Z",
+        updated_at: "2026-12-28T09:00:00Z",
+      });
+
+      render(
+        <MemoryRouter>
+          <ReportFoundPage />
+        </MemoryRouter>
+      );
+
+      await user.type(screen.getByLabelText(/Item name/i), "Black Backpack");
+      await user.type(
+        screen.getByPlaceholderText(/Found a dark-coloured backpack/i),
+        "Found near gate"
+      );
+      await user.type(screen.getByLabelText(/Found location name/i), "Vignan");
+      await waitFor(
+        () => {
+          expect(
+            screen.getByRole("option", { name: /Vignan University Gate/i })
+          ).toBeInTheDocument();
+        },
+        { timeout: 2000 }
+      );
+      await user.click(screen.getByRole("option", { name: /Vignan University Gate/i }));
+      expect(screen.getByTestId("location-picker-map")).toHaveAttribute(
+        "data-marker-lat",
+        "16.233400"
+      );
+      expect(screen.getByLabelText(/Latitude/i)).toHaveValue(16.2334);
+      expect(screen.getByLabelText(/Longitude/i)).toHaveValue(80.5509);
+
+      await user.click(screen.getByRole("button", { name: /Submit Found Report/i }));
+      await waitFor(() => {
+        expect(itemService.createFound).toHaveBeenCalledWith(
+          expect.objectContaining({
+            location: "Vignan University Gate, Vadlamudi, Guntur, India",
+            latitude: 16.2334,
+            longitude: 80.5509,
+          })
+        );
+      });
+
+      cleanup();
+
+      // 2. Verified Match on MatchDetailsPage draws real OSRM Lost->Found + Handover Recovery routes
+      const verifiedMatchDetail = {
+        match_id: 91,
+        lost_item_id: 11,
+        found_item_id: 12,
+        viewer_role: "owner" as const,
+        overall_score: 0.89,
+        evidence_coverage: 1.0,
+        signals: {
+          image: 0.9,
+          semantic: 0.85,
+          attributes: 0.95,
+          journey: null,
+          location_time: 0.78,
+        },
+        missing_signals: ["journey"],
+        conflicting_attributes: [],
+        candidate_tier: "strong_candidate",
+        explanation: "Verified bag match.",
+        location_context: {
+          lost_location: {
+            location_name: "Vignan University, Vadlamudi",
+            approximate_latitude: 16.2334,
+            approximate_longitude: 80.5509,
+            is_approximate: false,
+          },
+          found_location: {
+            location_name: "Vijayawada Bus Stand",
+            approximate_latitude: 16.509,
+            approximate_longitude: 80.616,
+            is_approximate: true,
+          },
+          distance_km: 31.4,
+          location_relation: "connected_city_corridor",
+          time_relation: "compatible",
+          evaluation_note: "31.4 km along campus-to-city transit.",
+        },
+        handover: {
+          selected_recovery_point_id: 2,
+          recovery_point_name: "Vijayawada PNBS Lost & Found Desk (DEMO DATA)",
+          recovery_point_location: "PNBS Main Helpdesk, Vijayawada",
+          recovery_point_latitude: 16.5089,
+          recovery_point_longitude: 80.6156,
+          is_synthetic_demo: true,
+          owner_agreed: true,
+          finder_agreed: true,
+          mutually_agreed: true,
+          handover_status: "ready_for_handover",
+        },
+        status: "verified" as const,
+        created_at: "2026-12-28T09:00:00Z",
+      };
+
+      vi.mocked(matchService.getMatchDetail).mockResolvedValueOnce(verifiedMatchDetail);
+      vi.mocked(itemService.getItem).mockResolvedValueOnce({
+        id: 11,
+        owner_id: 1,
+        report_type: "lost",
+        item_name: "Black Bag",
+        description: "Lost at Vignan",
+        identifying_features: {},
+        has_image: false,
+        has_private_verification: false,
+        reported_at: "2026-12-28T08:00:00Z",
+        status: "matched",
+        created_at: "2026-12-28T08:00:00Z",
+        updated_at: "2026-12-28T08:00:00Z",
+      });
+
+      render(
+        <MemoryRouter initialEntries={["/matches/91"]}>
+          <Routes>
+            <Route path="/matches/:matchId" element={<MatchDetailsPage />} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId("route-summary-lost_to_found")).toHaveTextContent(
+          /34\.2 km/i
+        );
+        expect(screen.getByTestId("route-summary-handover_route")).toHaveTextContent(
+          /33\.9 km/i
+        );
+        expect(screen.getByLabelText("Map marker legend")).toBeInTheDocument();
+        expect(screen.getByLabelText("Map route legend")).toBeInTheDocument();
+      });
+      // Both real road polylines drawn (no fake straight-line fallback needed)
+      expect(polylineSpy).toHaveBeenCalledTimes(2);
+
+      cleanup();
+      polylineSpy.mockClear();
+      clearRouteCache();
+
+      // 3. When OSRM routing is unavailable, never draw a fake straight-line polyline
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue({ ok: false, status: 503, json: async () => ({}) })
+      );
+      vi.mocked(matchService.getMatchDetail).mockResolvedValueOnce({
+        ...verifiedMatchDetail,
+        match_id: 92,
+        handover: undefined,
+        status: "suggested",
+      });
+      vi.mocked(itemService.getItem).mockResolvedValueOnce({
+        id: 11,
+        owner_id: 1,
+        report_type: "lost",
+        item_name: "Black Bag",
+        description: "Lost at Vignan",
+        identifying_features: {},
+        has_image: false,
+        has_private_verification: false,
+        reported_at: "2026-12-28T08:00:00Z",
+        status: "active",
+        created_at: "2026-12-28T08:00:00Z",
+        updated_at: "2026-12-28T08:00:00Z",
+      });
+
+      render(
+        <MemoryRouter initialEntries={["/matches/92"]}>
+          <Routes>
+            <Route path="/matches/:matchId" element={<MatchDetailsPage />} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId("route-summary-lost_to_found")).toHaveTextContent(
+          /unavailable/i
+        );
+        expect(screen.getByText(/Approx\. 31\.4 km apart/i)).toBeInTheDocument();
+      });
+      expect(polylineSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      mapSpy.mockRestore();
+      tileLayerSpy.mockRestore();
+      markerSpy.mockRestore();
+      polylineSpy.mockRestore();
     }
   });
 });

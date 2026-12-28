@@ -6,6 +6,7 @@ import { journeyService } from "../services/journeyService";
 import type { JourneyEvent, LocationCategory, PrivateFeatureInput } from "../types";
 import { AlertBanner } from "../components/common/AlertBanner";
 import { LocationPickerSection } from "../components/common/LocationPickerSection";
+import { validateRecoveryPointCoordinates } from "../components/common/RecoveryPointLocationPickerMap";
 import { VoiceDescriptionInput } from "../components/common/VoiceDescriptionInput";
 import { parseApiError } from "../utils/error";
 import { saveJourneyIdForItem } from "../utils/storage";
@@ -129,19 +130,13 @@ export const ReportLostPage: React.FC = () => {
     let parsedLat: number | undefined;
     let parsedLon: number | undefined;
     if (hasLat && hasLon) {
-      parsedLat = Number(latitude);
-      parsedLon = Number(longitude);
-      if (
-        Number.isNaN(parsedLat) ||
-        parsedLat < -90 ||
-        parsedLat > 90 ||
-        Number.isNaN(parsedLon) ||
-        parsedLon < -180 ||
-        parsedLon > 180
-      ) {
-        setError("Coordinates must be valid (-90..90 latitude, -180..180 longitude).");
+      const checked = validateRecoveryPointCoordinates(latitude, longitude);
+      if (!checked.valid || checked.latitude === undefined || checked.longitude === undefined) {
+        setError(checked.error || "Coordinates must be valid (-90..90 latitude, -180..180 longitude).");
         return;
       }
+      parsedLat = checked.latitude;
+      parsedLon = checked.longitude;
     }
 
     let isoEventTime: string | undefined;

@@ -12,7 +12,12 @@ import { AlertBanner } from "../components/common/AlertBanner";
 import { AuthImage } from "../components/common/AuthImage";
 import { EmptyState } from "../components/common/EmptyState";
 import { LoadingSkeleton } from "../components/common/LoadingSkeleton";
-import { LocationMap, type MapMarkerPoint } from "../components/common/LocationMap";
+import {
+  LocationMap,
+  type MapMarkerPoint,
+  type MapRouteRequest,
+} from "../components/common/LocationMap";
+import { isValidCoordinatePoint } from "../utils/routing";
 import { ScoreBar } from "../components/common/ScoreBar";
 import { StatusBadge } from "../components/common/StatusBadge";
 import { HandoverCoordinationCard } from "../components/matches/HandoverCoordinationCard";
@@ -63,13 +68,6 @@ export const MatchDetailsPage: React.FC = () => {
         ? state.lostItem
         : null;
 
-    if (validStateMatch && validStateLost) {
-      setMatch(validStateMatch);
-      setLostItem(validStateLost);
-      setLoading(false);
-      return;
-    }
-
     let active = true;
     setError(null);
     setMatch(validStateMatch);
@@ -78,8 +76,7 @@ export const MatchDetailsPage: React.FC = () => {
 
     const load = async () => {
       try {
-        const fetchedMatch =
-          validStateMatch || (await matchService.getMatchDetail(numericMatchId));
+        const fetchedMatch = await matchService.getMatchDetail(numericMatchId);
         if (!active) return;
         setMatch(fetchedMatch);
         if (fetchedMatch.viewer_role === "finder") {
@@ -107,7 +104,7 @@ export const MatchDetailsPage: React.FC = () => {
             : null;
         if (active && hCtx) setHandoverCtx(hCtx);
       } catch (err) {
-        if (active) setError(parseApiError(err).message);
+        if (active && !validStateMatch) setError(parseApiError(err).message);
       } finally {
         if (active) setLoading(false);
       }
@@ -131,7 +128,24 @@ export const MatchDetailsPage: React.FC = () => {
             )
           : Promise.resolve(null),
       ]);
-      if (latestMatch) setMatch(latestMatch);
+      if (latestMatch) {
+        setMatch(latestMatch);
+        if (latestMatch.viewer_role === "finder") {
+          const latestFound = await Promise.resolve(
+            itemService.getItem(latestMatch.found_item_id)
+          ).catch(() => null);
+          if (latestFound && latestFound.id === latestMatch.found_item_id) {
+            setFoundItem(latestFound);
+          }
+        } else {
+          const latestLost = await Promise.resolve(
+            itemService.getItem(latestMatch.lost_item_id)
+          ).catch(() => null);
+          if (latestLost && latestLost.id === latestMatch.lost_item_id) {
+            setLostItem(latestLost);
+          }
+        }
+      }
       if (latestHandover) setHandoverCtx(latestHandover);
     } catch {
       // Preserve UI state cleanly on transient network failures
@@ -209,72 +223,113 @@ export const MatchDetailsPage: React.FC = () => {
   const isFinderView = resolvedRole === "finder";
 
   const mapPoints: MapMarkerPoint[] = [];
-  if (
-    locCtx?.lost_location?.approximate_latitude !== null &&
-    locCtx?.lost_location?.approximate_latitude !== undefined &&
-    locCtx?.lost_location?.approximate_longitude !== null &&
-    locCtx?.lost_location?.approximate_longitude !== undefined
-  ) {
-    mapPoints.push({
+  let lostPoint: MapMarkerPoint | null = null;
+  let foundPoint: MapMarkerPoint | null = null;
+  let recoveryPoint: MapMarkerPoint | null = null;
+
+  const lostLat = locCtx?.lost_location?.approximate_latitude;
+  const lostLon = locCtx?.lost_location?.approximate_longitude;
+  if (isValidCoordinatePoint(lostLat, lostLon)) {
+    lostPoint = {
       label: isFinderView ? "Approximate Lost Location" : "Lost Item Location",
-      locationName: locCtx.lost_location.location_name,
-      latitude: locCtx.lost_location.approximate_latitude,
-      longitude: locCtx.lost_location.approximate_longitude,
+      locationName: locCtx?.lost_location?.location_name,
+      latitude: lostLat!,
+      longitude: lostLon!,
       role: "lost",
-      isApproximate: Boolean(locCtx.lost_location.is_approximate),
-    });
+      isApproximate: Boolean(locCtx?.lost_location?.is_approximate),
+    };
   } else if (
     !isFinderView &&
-    lostItem?.latitude !== null &&
-    lostItem?.latitude !== undefined &&
-    lostItem?.longitude !== null &&
-    lostItem?.longitude !== undefined
+    isValidCoordinatePoint(lostItem?.latitude, lostItem?.longitude)
   ) {
-    mapPoints.push({
+    lostPoint = {
       label: "Lost Item Location",
-      locationName: lostItem.location,
-      latitude: lostItem.latitude,
-      longitude: lostItem.longitude,
+      locationName: lostItem?.location,
+      latitude: lostItem!.latitude!,
+      longitude: lostItem!.longitude!,
       role: "lost",
       isApproximate: false,
-    });
+    };
   }
+  if (lostPoint) mapPoints.push(lostPoint);
 
-  if (
-    locCtx?.found_location?.approximate_latitude !== null &&
-    locCtx?.found_location?.approximate_latitude !== undefined &&
-    locCtx?.found_location?.approximate_longitude !== null &&
-    locCtx?.found_location?.approximate_longitude !== undefined
-  ) {
-    mapPoints.push({
-      label: isFinderView ? "Found Item Location" : "Found Item Location",
-      locationName: locCtx.found_location.location_name,
-      latitude: locCtx.found_location.approximate_latitude,
-      longitude: locCtx.found_location.approximate_longitude,
+  const foundLat = locCtx?.found_location?.approximate_latitude;
+  const foundLon = locCtx?.found_location?.approximate_longitude;
+  if (isValidCoordinatePoint(foundLat, foundLon)) {
+    foundPoint = {
+      label: isFinderView ? "Found Item Location" : "Approximate Found Location",
+      locationName: locCtx?.found_location?.location_name,
+      latitude: foundLat!,
+      longitude: foundLon!,
       role: "found",
-      isApproximate: Boolean(locCtx.found_location.is_approximate),
-    });
-  }
-
-  const hasLostCoord = mapPoints.some((p) => p.role === "lost");
-  const hasFoundCoord = mapPoints.some((p) => p.role === "found");
-
-  // Only plot the match's explicitly selected Recovery/Handover Point (never unrelated demo points).
-  if (
-    match.handover?.selected_recovery_point_id &&
-    match.handover.recovery_point_latitude !== null &&
-    match.handover.recovery_point_latitude !== undefined &&
-    match.handover.recovery_point_longitude !== null &&
-    match.handover.recovery_point_longitude !== undefined
+      isApproximate: Boolean(locCtx?.found_location?.is_approximate),
+    };
+  } else if (
+    isFinderView &&
+    isValidCoordinatePoint(foundItem?.latitude, foundItem?.longitude)
   ) {
-    mapPoints.push({
-      label: `Selected Handover Point: ${match.handover.recovery_point_name || "Recovery Point"}`,
-      locationName: match.handover.recovery_point_location,
-      latitude: match.handover.recovery_point_latitude,
-      longitude: match.handover.recovery_point_longitude,
+    foundPoint = {
+      label: "Found Item Location",
+      locationName: foundItem?.location,
+      latitude: foundItem!.latitude!,
+      longitude: foundItem!.longitude!,
+      role: "found",
+      isApproximate: false,
+    };
+  }
+  if (foundPoint) mapPoints.push(foundPoint);
+
+  const hasLostCoord = Boolean(lostPoint);
+  const hasFoundCoord = Boolean(foundPoint);
+
+  const selectedRp = handoverCtx?.selected_recovery_point;
+  const rpId =
+    selectedRp?.id ?? match.handover?.selected_recovery_point_id ?? null;
+  const rpLat = selectedRp?.latitude ?? match.handover?.recovery_point_latitude;
+  const rpLon = selectedRp?.longitude ?? match.handover?.recovery_point_longitude;
+  const rpName = selectedRp?.name || match.handover?.recovery_point_name;
+  const rpLocation =
+    selectedRp?.location || match.handover?.recovery_point_location;
+
+  // Only plot the match's explicitly selected Recovery/Handover Point when coordinates are valid.
+  if (rpId && isValidCoordinatePoint(rpLat, rpLon)) {
+    recoveryPoint = {
+      label: `Selected Handover Point: ${rpName || "Recovery Point"}`,
+      locationName: rpLocation,
+      latitude: rpLat!,
+      longitude: rpLon!,
       role: "recovery",
       isApproximate: false,
-    });
+    };
+    mapPoints.push(recoveryPoint);
+  }
+
+  const effectiveMatchStatus = (
+    handoverCtx?.match_status ||
+    match.status ||
+    ""
+  ).toLowerCase();
+  const isVerifiedMatch =
+    effectiveMatchStatus === "verified" ||
+    effectiveMatchStatus === "manual_approved";
+
+  const mapRoutes: MapRouteRequest[] = [];
+  if (isVerifiedMatch && recoveryPoint) {
+    const handoverOrigin = isFinderView
+      ? foundPoint || lostPoint
+      : lostPoint || foundPoint;
+    if (handoverOrigin) {
+      mapRoutes.push({
+        id: "handover_route",
+        label:
+          handoverOrigin.role === "found"
+            ? "Handover Route (Found → Recovery Point)"
+            : "Handover Route (Lost → Recovery Point)",
+        from: handoverOrigin,
+        to: recoveryPoint,
+        color: "#D97706",
+      });
+    }
   }
 
   return (
@@ -453,7 +508,11 @@ export const MatchDetailsPage: React.FC = () => {
           </div>
         </div>
 
-        <LocationMap points={mapPoints} distanceKm={locCtx?.distance_km} />
+        <LocationMap
+          points={mapPoints}
+          distanceKm={locCtx?.distance_km}
+          routes={mapRoutes}
+        />
 
         {!hasLostCoord && !hasFoundCoord && (
           <p className="text-xs text-slate-500">

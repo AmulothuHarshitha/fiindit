@@ -51,6 +51,13 @@ def _validate_coordinate_pair(
         raise ValueError("Longitude must be a finite number.")
     if (latitude is None) != (longitude is None):
         raise ValueError("Both latitude and longitude must be provided together.")
+    if latitude is not None and longitude is not None:
+        if latitude == 0.0 and longitude == 0.0:
+            raise ValueError("Coordinates (0, 0) are not a valid location.")
+        if latitude == 0.0 or longitude == 0.0:
+            raise ValueError(
+                f"Coordinates ({latitude:g}, {longitude:g}) appear to be an accidental default coordinate."
+            )
 
 
 class ItemUpdateRequest(BaseModel):

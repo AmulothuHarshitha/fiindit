@@ -115,6 +115,20 @@ def test_coordinate_and_location_category_validation(client: TestClient) -> None
     )
     assert bad_cat.status_code == 422
 
+    # Accidental zero/default coordinates such as (0, 0) and (0, 12) rejected -> 422
+    for bad_lat, bad_lon in [("0", "0"), ("0", "12"), ("16.2", "0")]:
+        bad_zero = client.post(
+            "/api/v1/items/lost",
+            headers=headers,
+            data={
+                "item_name": "Bag",
+                "description": "Lost laptop bag",
+                "latitude": bad_lat,
+                "longitude": bad_lon,
+            },
+        )
+        assert bad_zero.status_code == 422
+
 
 def test_missing_coordinates_do_not_fabricate_distance_or_zero_score(
     client: TestClient,

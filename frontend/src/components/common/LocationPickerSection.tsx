@@ -2,6 +2,11 @@ import React, { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import { CheckCircle2, LocateFixed, MapPin, Search, X } from "lucide-react";
 import type { LocationCategory } from "../../types";
+import {
+  LocationAutocompleteInput,
+  type LocationSuggestion,
+} from "./LocationAutocompleteInput";
+import { validateRecoveryPointCoordinates } from "./RecoveryPointLocationPickerMap";
 
 export const LOCATION_CATEGORIES: LocationCategory[] = [
   "College",
@@ -94,6 +99,11 @@ export const LocationPickerSection: React.FC<LocationPickerSectionProps> = ({
   // Place or move draggable Leaflet marker whenever draft coordinates change
   const placeDraftMarker = (lat: number, lon: number, panZoom?: number) => {
     const map = mapInstanceRef.current;
+    const container = mapContainerRef.current;
+    if (container) {
+      container.setAttribute("data-marker-lat", lat.toFixed(6));
+      container.setAttribute("data-marker-lon", lon.toFixed(6));
+    }
     if (!map) return;
     try {
       const latLng: L.LatLngExpression = [lat, lon];
@@ -106,12 +116,31 @@ export const LocationPickerSection: React.FC<LocationPickerSectionProps> = ({
         }).addTo(map);
         marker.on("dragend", () => {
           const pos = marker.getLatLng();
-          setDraftLat(formatCoord(pos.lat, useApproxRef.current));
-          setDraftLon(formatCoord(pos.lng, useApproxRef.current));
-          setHasUnconfirmedDraft(true);
-          setIsConfirmed(false);
+          const finalLat = formatCoord(pos.lat, useApproxRef.current);
+          const finalLon = formatCoord(pos.lng, useApproxRef.current);
+          const checked = validateRecoveryPointCoordinates(finalLat, finalLon);
+          if (!checked.valid) {
+            setGpsNotice(checked.error || "Invalid coordinates selected.");
+            return;
+          }
+          setDraftLat(finalLat);
+          setDraftLon(finalLon);
+          onLatitudeChange(finalLat);
+          onLongitudeChange(finalLon);
+          setHasUnconfirmedDraft(false);
+          setIsConfirmed(true);
+          if (mapContainerRef.current) {
+            mapContainerRef.current.setAttribute(
+              "data-marker-lat",
+              Number(finalLat).toFixed(6)
+            );
+            mapContainerRef.current.setAttribute(
+              "data-marker-lon",
+              Number(finalLon).toFixed(6)
+            );
+          }
           setGpsNotice(
-            "Marker adjusted on map. Click 'Confirm Location' to save these coordinates."
+            "Marker adjusted on map and coordinates synchronized with your report."
           );
         });
         markerRef.current = marker;
@@ -147,12 +176,21 @@ export const LocationPickerSection: React.FC<LocationPickerSectionProps> = ({
       map.on("click", (evt: L.LeafletMouseEvent) => {
         const clickedLat = evt.latlng.lat;
         const clickedLon = evt.latlng.lng;
-        setDraftLat(formatCoord(clickedLat, useApproxRef.current));
-        setDraftLon(formatCoord(clickedLon, useApproxRef.current));
-        setHasUnconfirmedDraft(true);
-        setIsConfirmed(false);
+        const finalLat = formatCoord(clickedLat, useApproxRef.current);
+        const finalLon = formatCoord(clickedLon, useApproxRef.current);
+        const checked = validateRecoveryPointCoordinates(finalLat, finalLon);
+        if (!checked.valid) {
+          setGpsNotice(checked.error || "Selected point has invalid coordinates.");
+          return;
+        }
+        setDraftLat(finalLat);
+        setDraftLon(finalLon);
+        onLatitudeChange(finalLat);
+        onLongitudeChange(finalLon);
+        setHasUnconfirmedDraft(false);
+        setIsConfirmed(true);
         setGpsNotice(
-          "Map point selected. Drag the pin to fine-tune if needed, then click 'Confirm Location'."
+          "Map point selected and coordinates synchronized. Drag the pin to fine-tune if needed."
         );
         placeDraftMarker(clickedLat, clickedLon, Math.max(map.getZoom(), 14));
       });
@@ -322,21 +360,16 @@ export const LocationPickerSection: React.FC<LocationPickerSectionProps> = ({
     }
 
     if (cleanLat !== "" && cleanLon !== "") {
-      const latNum = Number(cleanLat);
-      const lonNum = Number(cleanLon);
-      if (
-        Number.isNaN(latNum) ||
-        latNum < -90 ||
-        latNum > 90 ||
-        Number.isNaN(lonNum) ||
-        lonNum < -180 ||
-        lonNum > 180
-      ) {
-        setGpsNotice("Coordinates must be valid (-90..90 latitude, -180..180 longitude).");
+      const checked = validateRecoveryPointCoordinates(cleanLat, cleanLon);
+      if (!checked.valid || checked.latitude === undefined || checked.longitude === undefined) {
+        setGpsNotice(
+          checked.error ||
+            "Coordinates must be valid (-90..90 latitude, -180..180 longitude, non-zero)."
+        );
         return;
       }
-      const finalLat = formatCoord(latNum, useApproximateCoords);
-      const finalLon = formatCoord(lonNum, useApproximateCoords);
+      const finalLat = formatCoord(checked.latitude, useApproximateCoords);
+      const finalLon = formatCoord(checked.longitude, useApproximateCoords);
       setDraftLat(finalLat);
       setDraftLon(finalLon);
       onLatitudeChange(finalLat);
@@ -374,6 +407,10 @@ export const LocationPickerSection: React.FC<LocationPickerSectionProps> = ({
     onLatitudeChange("");
     onLongitudeChange("");
 
+    if (mapContainerRef.current) {
+      mapContainerRef.current.removeAttribute("data-marker-lat");
+      mapContainerRef.current.removeAttribute("data-marker-lon");
+    }
     if (markerRef.current) {
       try {
         markerRef.current.remove();
@@ -382,6 +419,30 @@ export const LocationPickerSection: React.FC<LocationPickerSectionProps> = ({
       }
       markerRef.current = null;
     }
+  };
+
+  const handleAutocompleteSelect = (suggestion: LocationSuggestion) => {
+    const finalLat = formatCoord(suggestion.latitude, useApproximateCoords);
+    const finalLon = formatCoord(suggestion.longitude, useApproximateCoords);
+    const checked = validateRecoveryPointCoordinates(finalLat, finalLon);
+    if (!checked.valid || checked.latitude === undefined || checked.longitude === undefined) {
+      setGpsNotice(checked.error || "Selected suggestion has invalid coordinates.");
+      return;
+    }
+    onLocationNameChange(suggestion.fullLabel);
+    setDraftAddress(suggestion.fullLabel);
+    setDraftLat(finalLat);
+    setDraftLon(finalLon);
+    onLatitudeChange(finalLat);
+    onLongitudeChange(finalLon);
+    setHasUnconfirmedDraft(false);
+    setIsConfirmed(true);
+    setSearchResults([]);
+    setSearchError(null);
+    placeDraftMarker(checked.latitude, checked.longitude, 15);
+    setGpsNotice(
+      `Selected '${suggestion.placeName}' (${finalLat}, ${finalLon}). Address, coordinates, and map marker updated.`
+    );
   };
 
   const handleManualLatChange = (val: string) => {
@@ -414,15 +475,17 @@ export const LocationPickerSection: React.FC<LocationPickerSectionProps> = ({
           >
             {isLost ? "Lost location name" : "Found location name"}
           </label>
-          <input
+          <LocationAutocompleteInput
             id={`${prefix}-location`}
-            type="text"
-            className="input-field"
+            ariaLabel={isLost ? "Lost location name" : "Found location name"}
             placeholder={
-              isLost ? "e.g., Campus Bus Stop A" : "e.g., Campus Bus Stop B"
+              isLost
+                ? "Search lost place, landmark, bus stop, or city..."
+                : "Search found place, landmark, bus stop, or city..."
             }
             value={locationName}
-            onChange={(e) => onLocationNameChange(e.target.value)}
+            onChange={onLocationNameChange}
+            onSelectSuggestion={handleAutocompleteSelect}
           />
         </div>
 
