@@ -404,3 +404,101 @@ def test_matching_returns_503_when_models_unavailable(db_session, test_settings)
         )
         assert res.status_code == 503
         assert res.json()["error"]["code"] == "AI_MODEL_UNAVAILABLE"
+
+
+def test_purse_vs_handbag_same_image_auto_and_search_matching_with_negative_guards(
+    client: TestClient, db_session
+) -> None:
+    """User A losing 'Purse' and User B finding 'Handbag' with same photo match via auto-match & search while unrelated items are rejected."""
+    owner_h, _ = register_and_login(client, "User A", "purse_owner@example.com")
+    finder_h, _ = register_and_login(client, "User B", "handbag_finder@example.com")
+    other_h, _ = register_and_login(client, "User C", "unrelated_finder@example.com")
+
+    same_photo = make_png_bytes((28, 32, 38), accent_rgb=(210, 60, 80))
+
+    # User A reports lost item named "Purse" (choosing UI category "wallet") with photo
+    lost_purse = client.post(
+        "/api/v1/items/lost",
+        headers=owner_h,
+        data={
+            "item_name": "Purse",
+            "category": "wallet",
+            "description": "Lost near campus entrance",
+            "identifying_features": '{"category": "wallet"}',
+        },
+        files={"image": ("purse.png", same_photo, "image/png")},
+    )
+    assert lost_purse.status_code == 201
+    lost_id = lost_purse.json()["id"]
+
+    # Negative: User C reports an unrelated Water Bottle and Hostel Keys using identical photo -> MUST NOT match
+    bad_bottle = client.post(
+        "/api/v1/items/found",
+        headers=other_h,
+        data={
+            "item_name": "Water Bottle",
+            "category": "bottle",
+            "description": "Steel water bottle found near entrance",
+            "identifying_features": '{"category": "bottle"}',
+        },
+        files={"image": ("bottle.png", same_photo, "image/png")},
+    )
+    bad_keys = client.post(
+        "/api/v1/items/found",
+        headers=other_h,
+        data={
+            "item_name": "Hostel Keys",
+            "category": "keys",
+            "description": "Set of keys found near entrance",
+            "identifying_features": '{"category": "keys"}',
+        },
+        files={"image": ("keys.png", same_photo, "image/png")},
+    )
+    bad_backpack = client.post(
+        "/api/v1/items/found",
+        headers=other_h,
+        data={
+            "item_name": "Laptop Backpack",
+            "category": "bag",
+            "description": "Large laptop backpack found near entrance",
+            "identifying_features": '{"category": "bag"}',
+        },
+        files={"image": ("backpack.png", same_photo, "image/png")},
+    )
+    assert bad_bottle.status_code == 201 and bad_keys.status_code == 201 and bad_backpack.status_code == 201
+
+    assert client.get("/api/v1/matching/my-matches", headers=owner_h).json()["lost_matches"] == []
+
+    # User B reports found item named "Handbag" (category "bag") using the SAME photo -> auto-match runs & persists!
+    found_handbag = client.post(
+        "/api/v1/items/found",
+        headers=finder_h,
+        data={
+            "item_name": "Handbag",
+            "category": "bag",
+            "description": "Found near campus entrance",
+            "identifying_features": '{"category": "bag"}',
+        },
+        files={"image": ("handbag.png", same_photo, "image/png")},
+    )
+    assert found_handbag.status_code == 201
+    handbag_id = found_handbag.json()["id"]
+
+    # Automatic cross-account matching created the match and notified User A
+    my_matches = client.get("/api/v1/matching/my-matches", headers=owner_h).json()["lost_matches"]
+    matched_found_ids = [m["found_item_id"] for m in my_matches if m["lost_item_id"] == lost_id]
+    assert matched_found_ids == [handbag_id]
+    assert my_matches[0]["signals"]["image"] == 1.0
+    assert my_matches[0]["overall_score"] >= 0.55
+    assert my_matches[0]["conflicting_attributes"] == []
+
+    # Inbox & Smart Match Alert notification both show the Purse <-> Handbag match cleanly
+    inbox = client.get(f"/api/v1/matching/inbox/{lost_id}", headers=owner_h).json()
+    assert [c["found_item_id"] for c in inbox["candidates"]] == [handbag_id]
+    notifs = client.get("/api/v1/notifications", headers=owner_h).json()["items"]
+    assert any(n["related_match_id"] == my_matches[0]["match_id"] for n in notifs)
+
+    # Explicit search endpoint reproduces the same compatible match while excluding bottle/keys/backpack
+    search_res = client.post(f"/api/v1/matching/search/{lost_id}", headers=owner_h)
+    assert search_res.status_code == 200
+    assert [m["found_item_id"] for m in search_res.json()["matches"]] == [handbag_id]

@@ -100,15 +100,24 @@ class OrchestratorAgent(BaseAgent[OrchestratorInput, OrchestratorOutput]):
         self.explanation_agent = explanation_agent or MatchExplanationAgent()
         self.notification_agent = notification_agent or NotificationAgent()
 
+    @staticmethod
+    def _build_semantic_text(report: ItemReport) -> str:
+        name = (report.item_name or "").strip()
+        desc = (report.description or "").strip()
+        if name and name.lower() not in desc.lower():
+            return f"{name}. {desc}".strip(". ") if desc else name
+        return desc or name
+
     def _safe_multilingual(
         self, report: ItemReport, warnings: List[str]
     ) -> Optional[MultilingualOutput]:
-        if not report.description.strip():
+        combined_text = self._build_semantic_text(report)
+        if not combined_text.strip():
             return None
         try:
             res = self.multilingual_agent.execute(
                 MultilingualInput(
-                    text=report.description,
+                    text=combined_text,
                     language_hint=report.language,
                 )
             )
@@ -229,6 +238,8 @@ class OrchestratorAgent(BaseAgent[OrchestratorInput, OrchestratorOutput]):
                 found_category=found_report.item_category or found_report.attributes.category,
                 lost_item_type=lost_report.attributes.item_type,
                 found_item_type=found_report.attributes.item_type,
+                lost_name=lost_report.item_name,
+                found_name=found_report.item_name,
                 lost_description=lost_report.description,
                 found_description=found_report.description,
             )
@@ -266,8 +277,8 @@ class OrchestratorAgent(BaseAgent[OrchestratorInput, OrchestratorOutput]):
             try:
                 semantic_res = self.semantic_agent.execute(
                     {
-                        "lost_description": lost_report.description,
-                        "found_description": found_report.description,
+                        "lost_description": self._build_semantic_text(lost_report),
+                        "found_description": self._build_semantic_text(found_report),
                         "lost_language": lost_report.language,
                         "found_language": found_report.language,
                     }

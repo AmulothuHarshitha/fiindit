@@ -12,35 +12,44 @@ _MULTISPACE_RE = re.compile(r"[\s_-]+")
 
 # Ordered most-specific -> least-specific so multi-word phrases match before single words.
 _CATEGORY_PHRASES: List[Tuple[str, str, Optional[str]]] = [
-    # Bags / Backpacks -> all compatible within broad_category="bag"
-    ("laptop backpack", "bag", None),
-    ("laptop bag", "bag", None),
-    ("school bag", "bag", None),
-    ("college bag", "bag", None),
-    ("office bag", "bag", None),
-    ("travel bag", "bag", None),
-    ("gym bag", "bag", None),
-    ("duffel bag", "bag", None),
-    ("sling bag", "bag", None),
-    ("messenger bag", "bag", None),
-    ("tote bag", "bag", None),
-    ("dark backpack", "bag", None),
-    ("handbag", "bag", None),
-    ("backpack", "bag", None),
-    ("backpacks", "bag", None),
-    ("rucksack", "bag", None),
-    ("knapsack", "bag", None),
-    ("satchel", "bag", None),
-    ("briefcase", "bag", None),
-    ("suitcase", "bag", None),
-    ("luggage", "bag", None),
-    ("duffel", "bag", None),
-    ("tote", "bag", None),
+    # Carry & travel bags -> subtypes distinguish backpacks/luggage from handbags/clutches
+    ("laptop backpack", "bag", "backpack"),
+    ("laptop bag", "bag", "backpack"),
+    ("school bag", "bag", "backpack"),
+    ("college bag", "bag", "backpack"),
+    ("office bag", "bag", "backpack"),
+    ("travel bag", "bag", "backpack"),
+    ("gym bag", "bag", "backpack"),
+    ("duffel bag", "bag", "backpack"),
+    ("dark backpack", "bag", "backpack"),
+    ("backpack", "bag", "backpack"),
+    ("backpacks", "bag", "backpack"),
+    ("rucksack", "bag", "backpack"),
+    ("knapsack", "bag", "backpack"),
+    ("briefcase", "bag", "backpack"),
+    ("suitcase", "bag", "backpack"),
+    ("luggage", "bag", "backpack"),
+    ("duffel", "bag", "backpack"),
+    ("ladies purse", "bag", "handbag"),
+    ("shoulder bag", "bag", "handbag"),
+    ("sling bag", "bag", "handbag"),
+    ("messenger bag", "bag", "handbag"),
+    ("tote bag", "bag", "handbag"),
+    ("ladies bag", "bag", "handbag"),
+    ("vanity bag", "bag", "handbag"),
+    ("handbags", "bag", "handbag"),
+    ("handbag", "bag", "handbag"),
+    ("satchel", "bag", "handbag"),
+    ("tote", "bag", "handbag"),
+    ("clutches", "bag", "handbag"),
+    ("clutch", "bag", "handbag"),
+    ("pouches", "bag", "handbag"),
+    ("pouch", "bag", "handbag"),
     ("bag", "bag", None),
     ("bags", "bag", None),
-    ("लैपटॉप बैग", "bag", None),
+    ("लैपटॉप बैग", "bag", "backpack"),
     ("बैग", "bag", None),
-    ("ల్యాప్‌టాప్ బ్యాగ్", "bag", None),
+    ("ల్యాప్‌టాప్ బ్యాగ్", "bag", "backpack"),
     ("బ్యాగ్", "bag", None),
     # Keys -> normalized to "keys"
     ("house keys", "keys", None),
@@ -65,19 +74,19 @@ _CATEGORY_PHRASES: List[Tuple[str, str, Optional[str]]] = [
     ("chabi", "keys", None),
     ("चाबी", "keys", None),
     ("కీలు", "keys", None),
-    # Wallet / Purse -> normalized to "wallet"
-    ("leather wallet", "wallet", None),
-    ("coin purse", "wallet", None),
-    ("money purse", "wallet", None),
-    ("card holder", "wallet", None),
-    ("cardholder", "wallet", None),
-    ("billfold", "wallet", None),
-    ("wallets", "wallet", None),
-    ("wallet", "wallet", None),
-    ("purses", "wallet", None),
-    ("purse", "wallet", None),
-    ("बटुआ", "wallet", None),
-    ("పర్సు", "wallet", None),
+    # Wallet / Purse -> normalized to "wallet" with explicit purse vs wallet subtypes
+    ("leather wallet", "wallet", "wallet"),
+    ("coin purse", "wallet", "wallet"),
+    ("money purse", "wallet", "wallet"),
+    ("card holder", "wallet", "wallet"),
+    ("cardholder", "wallet", "wallet"),
+    ("billfold", "wallet", "wallet"),
+    ("wallets", "wallet", "wallet"),
+    ("wallet", "wallet", "wallet"),
+    ("purses", "wallet", "purse"),
+    ("purse", "wallet", "purse"),
+    ("बटुआ", "wallet", "wallet"),
+    ("పర్సు", "wallet", "purse"),
     # Water Bottles -> normalized to "bottle"
     ("water bottle", "bottle", None),
     ("waterbottle", "bottle", None),
@@ -291,6 +300,32 @@ def resolve_item_category(
     return None, None, "unspecified"
 
 
+def _has_purse_handbag_bridge(
+    lost_broad: Optional[str],
+    lost_sub: Optional[str],
+    lost_texts: Tuple[Optional[str], ...],
+    found_broad: Optional[str],
+    found_sub: Optional[str],
+    found_texts: Tuple[Optional[str], ...],
+) -> bool:
+    """Allow semantically equivalent purse <-> handbag/carry-bag pairs without conflating wallet vs backpack."""
+    if {lost_broad, found_broad} != {"bag", "wallet"}:
+        return False
+
+    purse_re = re.compile(r"(?<![\w])(?:purses?|clutches?|pouches?|ladies\s+purse)(?![\w])|పర్సు", re.IGNORECASE)
+
+    def _side_mentions_purse(texts: Tuple[Optional[str], ...], sub: Optional[str]) -> bool:
+        if sub == "purse":
+            return True
+        return any(purse_re.search(t or "") for t in texts)
+
+    if lost_broad == "wallet" and found_broad == "bag":
+        return _side_mentions_purse(lost_texts, lost_sub) and found_sub in {None, "handbag"}
+    if found_broad == "wallet" and lost_broad == "bag":
+        return _side_mentions_purse(found_texts, found_sub) and lost_sub in {None, "handbag"}
+    return False
+
+
 def are_categories_compatible(
     lost_category: Optional[str] = None,
     found_category: Optional[str] = None,
@@ -320,6 +355,17 @@ def are_categories_compatible(
     if lost_sub == "watch" and found_sub == "watch":
         return True, "Category compatible: watch."
 
+    # Semantically equivalent purse <-> handbag/tote/carry-bag pairs (while keeping laptop bag/backpack != wallet)
+    if _has_purse_handbag_bridge(
+        lost_broad,
+        lost_sub,
+        (lost_category, lost_item_type, lost_name, lost_description),
+        found_broad,
+        found_sub,
+        (found_category, found_item_type, found_name, found_description),
+    ):
+        return True, f"Category compatible: {lost_label} ~ {found_label} (purse/handbag equivalence)."
+
     if (
         lost_broad
         and found_broad
@@ -331,7 +377,7 @@ def are_categories_compatible(
                 False,
                 f"Category conflict: lost='{lost_label}' ({lost_broad}) vs found='{found_label}' ({found_broad}).",
             )
-        if lost_sub and found_sub and lost_sub != found_sub:
+        if lost_broad != "bag" and lost_sub and found_sub and lost_sub != found_sub:
             return (
                 False,
                 f"Item subtype conflict within '{lost_broad}': lost='{lost_sub}' vs found='{found_sub}'.",

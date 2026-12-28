@@ -43,6 +43,8 @@ def _compare_scalar_field(
     conflicts: List[str],
     missing: List[str],
     breakdown: Dict[str, str],
+    lost_item_type: Optional[str] = None,
+    found_item_type: Optional[str] = None,
 ) -> Tuple[float, float]:
     l_n = _norm_str(lost_val)
     f_n = _norm_str(found_val)
@@ -59,7 +61,12 @@ def _compare_scalar_field(
     if field_name == "category":
         norm_l = normalize_category_token(lost_val) or l_n
         norm_f = normalize_category_token(found_val) or f_n
-        compat, _ = are_categories_compatible(lost_category=lost_val, found_category=found_val)
+        compat, _ = are_categories_compatible(
+            lost_category=lost_val,
+            found_category=found_val,
+            lost_item_type=lost_item_type,
+            found_item_type=found_item_type,
+        )
         if compat:
             if norm_l == norm_f:
                 common.append(f"category: {norm_l}")
@@ -88,9 +95,25 @@ def _compare_scalar_field(
             common.append(f"item_type: {lost_val}")
             breakdown[field_name] = "match"
             return weight, weight
-        # Related subtypes (e.g., "laptop bag" vs "backpack" / "dark backpack", or "key" vs "keys")
+        # Related subtypes (e.g., "laptop bag" vs "backpack", "purse" vs "handbag", or "key" vs "keys")
         l_tokens = set(l_n.split())
         f_tokens = set(f_n.split())
+        carry_small_words = {
+            "purse",
+            "purses",
+            "handbag",
+            "handbags",
+            "clutch",
+            "clutches",
+            "pouch",
+            "pouches",
+            "tote",
+            "satchel",
+            "sling",
+            "shoulder",
+            "bag",
+            "bags",
+        }
         bag_words = {
             "bag",
             "bags",
@@ -100,11 +123,20 @@ def _compare_scalar_field(
             "rucksack",
             "satchel",
             "handbag",
+            "handbags",
             "tote",
             "duffel",
             "briefcase",
+            "clutch",
+            "pouch",
         }
         key_words = {"key", "keys", "keyring", "keyset", "fob"}
+        if (l_tokens & carry_small_words) and (f_tokens & carry_small_words) and are_categories_compatible(
+            lost_item_type=lost_val, found_item_type=found_val
+        )[0]:
+            common.append(f"item_type: compatible carry variants ({lost_val} / {found_val})")
+            breakdown[field_name] = "compatible"
+            return weight * 0.85, weight
         if (l_tokens & bag_words) and (f_tokens & bag_words):
             common.append(f"item_type: both are bag/backpack variants ({lost_val} / {found_val})")
             breakdown[field_name] = "compatible"
@@ -231,6 +263,8 @@ class ObjectDiscriminationAgent(
                 conflicts=conflicts,
                 missing=missing,
                 breakdown=breakdown,
+                lost_item_type=lost.item_type,
+                found_item_type=found.item_type,
             )
             earned += e
             possible += p

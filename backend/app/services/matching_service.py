@@ -181,6 +181,8 @@ def _to_phase1_item(
     raw_attrs = dict(item.identifying_features or {})
     if item.category and not raw_attrs.get("category"):
         raw_attrs["category"] = item.category
+    if item.item_name and not raw_attrs.get("item_type"):
+        raw_attrs["item_type"] = item.item_name.strip()
     if item.color and not raw_attrs.get("colour"):
         raw_attrs["colour"] = item.color
     if item.brand and not raw_attrs.get("brand"):
@@ -226,6 +228,7 @@ def _to_phase1_item(
         report_type=ReportType(item.report_type),
         reporter_contact_id=str(item.owner_id),
         item_category=item.category,
+        item_name=item.item_name,
         description=item.description,
         image_path=resolved_img,
         attributes=attrs,

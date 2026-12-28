@@ -13,7 +13,15 @@ const ALIAS_TO_CANONICAL: Record<string, string> = {
   "gym bag": "bag",
   "duffel bag": "bag",
   duffel: "bag",
+  "ladies bag": "bag",
+  "ladies purse": "bag",
+  "shoulder bag": "bag",
   handbag: "bag",
+  handbags: "bag",
+  clutch: "bag",
+  clutches: "bag",
+  pouch: "bag",
+  pouches: "bag",
   "tote bag": "bag",
   tote: "bag",
   "sling bag": "bag",
@@ -80,6 +88,12 @@ const ALIAS_TO_CANONICAL: Record<string, string> = {
   other: "other",
 };
 
+const PURSE_REGEX = /\b(?:purses?|clutches?|pouches?|ladies purse)\b/i;
+const HANDBAG_COMPATIBLE_REGEX =
+  /\b(?:handbags?|totes?|tote bag|sling bag|shoulder bag|satchel|clutches?|pouches?|ladies bag|bag|bags)\b/i;
+const BACKPACK_ONLY_REGEX =
+  /\b(?:laptop backpack|laptop bag|backpacks?|rucksack|knapsack|school bag|college bag|office bag|travel bag|gym bag|duffel|briefcase|suitcase|luggage)\b/i;
+
 export function normalizeCategoryLabel(raw?: string | null): string | null {
   const cleaned = (raw || "")
     .trim()
@@ -91,12 +105,38 @@ export function normalizeCategoryLabel(raw?: string | null): string | null {
 
 export function areFrontendCategoriesCompatible(
   lostCategory?: string | null,
-  foundCategory?: string | null
+  foundCategory?: string | null,
+  lostName?: string | null,
+  foundName?: string | null,
+  lostDescription?: string | null,
+  foundDescription?: string | null
 ): boolean {
   const normLost = normalizeCategoryLabel(lostCategory);
   const normFound = normalizeCategoryLabel(foundCategory);
   if (!normLost || !normFound || normLost === "other" || normFound === "other") {
     return true;
   }
-  return normLost === normFound;
+  if (normLost === normFound) {
+    return true;
+  }
+  // Semantically equivalent purse <-> handbag/carry-bag bridge (while keeping laptop backpack vs wallet incompatible)
+  if (
+    (normLost === "wallet" && normFound === "bag") ||
+    (normLost === "bag" && normFound === "wallet")
+  ) {
+    const walletText =
+      normLost === "wallet"
+        ? `${lostCategory || ""} ${lostName || ""} ${lostDescription || ""}`
+        : `${foundCategory || ""} ${foundName || ""} ${foundDescription || ""}`;
+    const bagText =
+      normLost === "bag"
+        ? `${lostCategory || ""} ${lostName || ""} ${lostDescription || ""}`
+        : `${foundCategory || ""} ${foundName || ""} ${foundDescription || ""}`;
+    const bagOnlyExplicitCat = (normLost === "bag" ? lostName : foundName) || "";
+    const bagHasHandbagOrGeneric =
+      !BACKPACK_ONLY_REGEX.test(bagText) &&
+      (HANDBAG_COMPATIBLE_REGEX.test(bagText) || bagOnlyExplicitCat.trim() === "");
+    return PURSE_REGEX.test(walletText) && bagHasHandbagOrGeneric;
+  }
+  return false;
 }

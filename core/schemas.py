@@ -102,6 +102,7 @@ class ItemReport(BaseModel):
     reporter_name: Optional[str] = None
     reporter_contact_id: Optional[str] = None
     item_category: Optional[str] = None
+    item_name: Optional[str] = None
     description: str = ""
     image_path: Optional[str] = None
     attributes: ItemAttributes = Field(default_factory=ItemAttributes)

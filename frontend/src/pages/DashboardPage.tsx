@@ -98,14 +98,25 @@ export const DashboardPage: React.FC = () => {
           (matchRes.lost_matches || []).filter((m) =>
             areFrontendCategoriesCompatible(
               m.lost_item_preview?.category,
-              m.found_item_preview?.category
+              m.found_item_preview?.category,
+              m.lost_item_preview?.item_name,
+              m.found_item_preview?.item_name,
+              m.lost_item_preview?.description,
+              m.found_item_preview?.description
             )
           )
         );
         setFoundMatchNotices(
           (matchRes.found_matches || []).filter((n) => {
             const myFound = itemRes.items.find((i) => i.id === n.found_item_id);
-            return areFrontendCategoriesCompatible(n.lost_item_category, myFound?.category);
+            return areFrontendCategoriesCompatible(
+              n.lost_item_category,
+              myFound?.category,
+              n.lost_item_name,
+              myFound?.item_name || n.found_item_name,
+              undefined,
+              myFound?.description
+            );
           })
         );
         setInboxItems(inboxRes.items || []);
@@ -141,14 +152,25 @@ export const DashboardPage: React.FC = () => {
           (matchRes.lost_matches || []).filter((m) =>
             areFrontendCategoriesCompatible(
               m.lost_item_preview?.category,
-              m.found_item_preview?.category
+              m.found_item_preview?.category,
+              m.lost_item_preview?.item_name,
+              m.found_item_preview?.item_name,
+              m.lost_item_preview?.description,
+              m.found_item_preview?.description
             )
           )
         );
         setFoundMatchNotices(
           (matchRes.found_matches || []).filter((n) => {
             const myFound = itemsRef.current.find((i) => i.id === n.found_item_id);
-            return areFrontendCategoriesCompatible(n.lost_item_category, myFound?.category);
+            return areFrontendCategoriesCompatible(
+              n.lost_item_category,
+              myFound?.category,
+              n.lost_item_name,
+              myFound?.item_name || n.found_item_name,
+              undefined,
+              myFound?.description
+            );
           })
         );
       }

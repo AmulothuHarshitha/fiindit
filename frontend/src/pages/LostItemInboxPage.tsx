@@ -112,7 +112,14 @@ export const LostItemInboxPage: React.FC = () => {
           page_size: pageSize,
         });
         const compatibleCandidates = res.candidates.filter((c) =>
-          areFrontendCategoriesCompatible(res.lost_item.category, c.found_item_category)
+          areFrontendCategoriesCompatible(
+            res.lost_item.category,
+            c.found_item_category,
+            res.lost_item.item_name,
+            c.found_item_name,
+            undefined,
+            c.found_item_description
+          )
         );
         setDetail({
           ...res,

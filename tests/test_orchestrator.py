@@ -219,3 +219,64 @@ def test_orchestrator_survives_subagent_failure(mock_clip_pair, mock_sentence_mo
     assert out.status == ProcessingStatus.SUCCESS
     assert len(out.ranked_matches) == 1
     assert any("image matching" in w.lower() for w in out.warnings)
+
+
+def test_orchestrator_matches_purse_vs_handbag_same_image_and_blocks_unrelated(
+    tmp_path, mock_clip_pair, mock_sentence_model
+) -> None:
+    """Semantically equivalent Purse vs Handbag with identical image match cleanly without conflating unrelated items."""
+    from tests.conftest import create_solid_png
+
+    purse_img = create_solid_png(tmp_path / "purse_same.png", rgb=(30, 30, 35), accent_rgb=(190, 50, 70))
+    bottle_img = create_solid_png(tmp_path / "bottle_same.png", rgb=(30, 30, 35), accent_rgb=(190, 50, 70))
+
+    lost_purse = ItemReport(
+        report_id="LOST_PURSE",
+        report_type=ReportType.LOST,
+        item_category="wallet",
+        item_name="Purse",
+        description="Lost near main gate.",
+        image_path=str(purse_img),
+        attributes=ItemAttributes(category="wallet", item_type="Purse"),
+        location="Main Gate",
+        reported_at=_dt(15, 9, 0),
+    )
+    found_handbag = ItemReport(
+        report_id="FOUND_HANDBAG",
+        report_type=ReportType.FOUND,
+        item_category="bag",
+        item_name="Handbag",
+        description="Found near main gate.",
+        image_path=str(purse_img),
+        attributes=ItemAttributes(category="bag", item_type="Handbag"),
+        location="Main Gate",
+        reported_at=_dt(15, 9, 15),
+    )
+    found_bottle = ItemReport(
+        report_id="FOUND_BOTTLE_TRAP",
+        report_type=ReportType.FOUND,
+        item_category="bottle",
+        item_name="Water Bottle",
+        description="Water bottle found with identical photo.",
+        image_path=str(bottle_img),
+        attributes=ItemAttributes(category="bottle", item_type="Water Bottle"),
+        location="Main Gate",
+        reported_at=_dt(15, 9, 15),
+    )
+
+    orchestrator = _build_orchestrator(mock_clip_pair, mock_sentence_model)
+    out = orchestrator.execute(
+        {
+            "lost_report": lost_purse.model_dump(),
+            "found_reports": [found_bottle.model_dump(), found_handbag.model_dump()],
+        }
+    )
+
+    assert out.status == ProcessingStatus.SUCCESS
+    matched_ids = [m.found_report.report_id for m in out.ranked_matches]
+    assert "FOUND_HANDBAG" in matched_ids
+    assert "FOUND_BOTTLE_TRAP" not in matched_ids
+    handbag_match = next(m for m in out.ranked_matches if m.found_report.report_id == "FOUND_HANDBAG")
+    assert handbag_match.signal_breakdown.image_similarity == 1.0
+    assert handbag_match.overall_score >= 0.55
+    assert not any("category conflict" in c.lower() for c in handbag_match.discrimination_result.conflicting_attributes)

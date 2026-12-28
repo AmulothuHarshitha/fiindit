@@ -1495,4 +1495,95 @@ describe("AI Matching, Verification, and Notifications Pages", () => {
       expect(screen.getByText("Dark Backpack")).toBeInTheDocument();
     });
   });
+
+  it("keeps semantically equivalent Purse (wallet) vs Handbag (bag) visible while filtering unrelated categories", async () => {
+    const user = userEvent.setup();
+    vi.mocked(itemService.listMyItems).mockResolvedValueOnce({
+      items: [
+        {
+          id: 70,
+          owner_id: 1,
+          report_type: "lost",
+          item_name: "Purse",
+          category: "wallet",
+          description: "Black leather purse",
+          identifying_features: {},
+          has_image: true,
+          has_private_verification: false,
+          reported_at: "2026-12-28T10:00:00Z",
+          status: "active",
+          created_at: "2026-12-28T10:00:00Z",
+          updated_at: "2026-12-28T10:00:00Z",
+        },
+      ],
+      meta: { page: 1, page_size: 50, total_items: 1, total_pages: 1 },
+    });
+
+    vi.mocked(matchService.searchMatches).mockResolvedValueOnce({
+      lost_item_id: 70,
+      matches: [
+        {
+          match_id: 950,
+          lost_item_id: 70,
+          found_item_id: 81,
+          overall_score: 0.89,
+          evidence_coverage: 0.7,
+          signals: { image: 1.0, semantic: 0.84, attributes: 0.88, journey: null, location_time: null },
+          missing_signals: ["journey", "location_time"],
+          conflicting_attributes: [],
+          candidate_tier: "strong_candidate",
+          explanation: "Strong visual match between Purse and Handbag.",
+          found_item_preview: {
+            id: 81,
+            item_name: "Handbag",
+            category: "bag",
+            description: "Found handbag at campus gate",
+            has_image: true,
+          },
+          status: "suggested",
+          created_at: "2026-12-28T10:15:00Z",
+        },
+        {
+          match_id: 951,
+          lost_item_id: 70,
+          found_item_id: 82,
+          overall_score: 0.4,
+          evidence_coverage: 0.7,
+          signals: { image: 0.9, semantic: 0.2, attributes: 0.0, journey: null, location_time: null },
+          missing_signals: ["journey", "location_time"],
+          conflicting_attributes: ["category conflict"],
+          candidate_tier: "weak_candidate",
+          explanation: "Incompatible backpack candidate.",
+          found_item_preview: {
+            id: 82,
+            item_name: "Laptop Backpack",
+            category: "bag",
+            description: "Large laptop backpack",
+            has_image: true,
+          },
+          status: "suggested",
+          created_at: "2026-12-28T10:16:00Z",
+        },
+      ],
+      warnings: [],
+      message: "Matched 1 compatible item.",
+      ownership_note: "Match score indicates similarity only.",
+    });
+
+    render(
+      <MemoryRouter>
+        <SearchItemsPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Run AI Matching Search/i })).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("button", { name: /Run AI Matching Search/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/Handbag/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.queryByText(/Laptop Backpack/i)).not.toBeInTheDocument();
+    });
+  });
 });

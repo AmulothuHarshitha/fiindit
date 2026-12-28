@@ -174,7 +174,11 @@ export const SearchItemsPage: React.FC = () => {
       if (
         !areFrontendCategoriesCompatible(
           selectedItem?.category || m.lost_item_preview?.category,
-          m.found_item_preview?.category
+          m.found_item_preview?.category,
+          selectedItem?.item_name || m.lost_item_preview?.item_name,
+          m.found_item_preview?.item_name,
+          selectedItem?.description || m.lost_item_preview?.description,
+          m.found_item_preview?.description
         )
       ) {
         return false;
