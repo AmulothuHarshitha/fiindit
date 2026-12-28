@@ -157,18 +157,16 @@ def _run_rahul_priya_workflow(
     assert wallet_resp.status_code == 201, wallet_resp.text
     wallet_id = wallet_resp.json()["id"]
 
-    # 8. Rahul runs AI matching search
+    # 8. Rahul runs AI matching search -> incompatible brown wallet rejected before scoring; Priya's bag matches
     match_resp = client.post(f"/api/v1/matching/search/{lost_id}", headers=rahul_h)
     assert match_resp.status_code == 200, match_resp.text
     matches = match_resp.json()["matches"]
-    assert len(matches) == 2
+    assert len(matches) == 1
 
     top_match = matches[0]
-    wallet_match = matches[1]
     assert top_match["found_item_id"] == priya_id
-    assert wallet_match["found_item_id"] == wallet_id
+    assert all(m["found_item_id"] != wallet_id for m in matches)
     assert top_match["overall_score"] >= 0.70
-    assert wallet_match["overall_score"] < 0.45
 
     # 9. Rahul received notification
     notifs = client.get("/api/v1/notifications", headers=rahul_h).json()
@@ -196,7 +194,7 @@ def _run_rahul_priya_workflow(
     assert close_resp.status_code == 200
     assert close_resp.json()["status"] == "closed"
 
-    return {"top_match": top_match, "wallet_match": wallet_match}
+    return {"top_match": top_match}
 
 
 def test_e2e_rahul_and_priya_mocked_models(client: TestClient) -> None:
@@ -206,7 +204,7 @@ def test_e2e_rahul_and_priya_mocked_models(client: TestClient) -> None:
         priya_img_bytes=make_png_bytes((28, 28, 34), accent_rgb=(195, 30, 30)),
         wallet_img_bytes=make_png_bytes((175, 115, 70), accent_rgb=(185, 125, 80)),
     )
-    assert res["top_match"]["overall_score"] > res["wallet_match"]["overall_score"]
+    assert res["top_match"]["overall_score"] >= 0.70
 
 
 @pytest.mark.integration
@@ -234,4 +232,4 @@ def test_e2e_rahul_and_priya_real_models(db_session, test_settings) -> None:
             priya_img_bytes=img_priya.read_bytes(),
             wallet_img_bytes=img_wallet.read_bytes(),
         )
-        assert res["top_match"]["overall_score"] > res["wallet_match"]["overall_score"]
+        assert res["top_match"]["overall_score"] >= 0.70

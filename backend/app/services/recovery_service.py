@@ -4,7 +4,7 @@ import io
 import math
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 import qrcode
 from sqlalchemy import desc, func, select
@@ -39,6 +39,7 @@ from app.schemas.recovery_point import (
 from app.services import item_service, notification_service
 from app.services.realtime_service import realtime_broker
 from app.utils.exceptions import AppHTTPException
+from core.category_rules import are_categories_compatible
 
 
 def list_active_recovery_points(db: Session) -> List[RecoveryPoint]:
@@ -141,6 +142,31 @@ def update_recovery_point(
     db.commit()
     db.refresh(point)
     return point
+
+
+def _is_match_categories_compatible(lost_item: Item, found_item: Item) -> Tuple[bool, str]:
+    l_attrs = lost_item.identifying_features if isinstance(lost_item.identifying_features, dict) else {}
+    f_attrs = found_item.identifying_features if isinstance(found_item.identifying_features, dict) else {}
+    return are_categories_compatible(
+        lost_category=lost_item.category or l_attrs.get("category"),
+        found_category=found_item.category or f_attrs.get("category"),
+        lost_item_type=l_attrs.get("item_type"),
+        found_item_type=f_attrs.get("item_type"),
+        lost_name=lost_item.item_name,
+        found_name=found_item.item_name,
+        lost_description=lost_item.description,
+        found_description=found_item.description,
+    )
+
+
+def _ensure_handover_categories_compatible(lost_item: Item, found_item: Item) -> None:
+    compat, reason = _is_match_categories_compatible(lost_item, found_item)
+    if not compat:
+        raise AppHTTPException(
+            status_code=409,
+            error_code="INCOMPATIBLE_MATCH_CATEGORIES",
+            message=f"Handover blocked due to incompatible item categories: {reason}",
+        )
 
 
 def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
@@ -749,6 +775,8 @@ def list_user_handover_contexts(
         found_item = db.get(Item, m.found_item_id)
         if lost_item is None or found_item is None:
             continue
+        if not _is_match_categories_compatible(lost_item, found_item)[0]:
+            continue
         if (
             lost_item.owner_id != current_user.id
             and found_item.owner_id != current_user.id
@@ -859,6 +887,8 @@ def select_match_recovery_point(
             error_code="MATCH_REJECTED",
             message="Cannot select a handover point for a rejected match.",
         )
+
+    _ensure_handover_categories_compatible(lost_item, found_item)
 
     if match.owner_handover_confirmed and match.finder_handover_confirmed:
         raise AppHTTPException(
@@ -1053,6 +1083,8 @@ def propose_participant_handover_location(
             message="Cannot propose a handover location for a rejected match.",
         )
 
+    _ensure_handover_categories_compatible(lost_item, found_item)
+
     if match.owner_handover_confirmed and match.finder_handover_confirmed:
         raise AppHTTPException(
             status_code=409,
@@ -1153,6 +1185,8 @@ def respond_participant_handover_proposal(
             error_code="PERMISSION_DENIED",
             message="Only the lost-item owner or found-item finder of this match can respond to private handover proposals.",
         )
+
+    _ensure_handover_categories_compatible(lost_item, found_item)
 
     if match.owner_handover_confirmed and match.finder_handover_confirmed:
         raise AppHTTPException(
@@ -1281,6 +1315,8 @@ def propose_or_confirm_schedule(
             error_code="PERMISSION_DENIED",
             message="Only the lost-item owner or found-item finder can coordinate handover schedule.",
         )
+
+    _ensure_handover_categories_compatible(lost_item, found_item)
 
     active_loc = _resolve_active_handover_location_tuple(match)
     if active_loc is None:
@@ -1413,6 +1449,8 @@ def confirm_match_handover(
             error_code="MATCH_REJECTED",
             message="Cannot confirm handover on a rejected match.",
         )
+
+    _ensure_handover_categories_compatible(lost_item, found_item)
 
     if match.status not in {
         MatchStatus.VERIFIED.value,

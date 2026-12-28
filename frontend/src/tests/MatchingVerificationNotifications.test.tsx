@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { DashboardPage } from "../pages/DashboardPage";
+import { LostItemInboxPage } from "../pages/LostItemInboxPage";
 import { MatchDetailsPage } from "../pages/MatchDetailsPage";
 import { SearchItemsPage } from "../pages/SearchItemsPage";
 import { VerificationPage } from "../pages/VerificationPage";
@@ -43,6 +44,8 @@ vi.mock("../services/matchService", () => ({
     expandSearch: vi.fn(),
     getMatchDetail: vi.fn(),
     getMyMatches: vi.fn().mockResolvedValue({ lost_matches: [], found_matches: [] }),
+    getLostItemsInbox: vi.fn().mockResolvedValue({ items: [] }),
+    getLostItemMatchInbox: vi.fn(),
   },
 }));
 
@@ -1314,6 +1317,171 @@ describe("AI Matching, Verification, and Notifications Pages", () => {
       expect(screen.getAllByText(/Handover Location Confirmed/i).length).toBeGreaterThanOrEqual(
         1
       );
+    });
+  });
+
+  it("excludes incompatible category candidates (keys vs bag), keeps bag vs backpack visible, and shows clear empty state", async () => {
+    const user = userEvent.setup();
+    vi.mocked(itemService.listMyItems).mockResolvedValueOnce({
+      items: [
+        {
+          id: 50,
+          owner_id: 1,
+          report_type: "lost",
+          item_name: "Hostel Keys",
+          category: "keys",
+          description: "Silver key set",
+          identifying_features: {},
+          has_image: false,
+          has_private_verification: false,
+          reported_at: "2026-12-28T09:00:00Z",
+          status: "active",
+          created_at: "2026-12-28T09:00:00Z",
+          updated_at: "2026-12-28T09:00:00Z",
+        },
+        {
+          id: 51,
+          owner_id: 1,
+          report_type: "lost",
+          item_name: "Black Laptop Bag",
+          category: "bag",
+          description: "Black laptop bag",
+          identifying_features: {},
+          has_image: false,
+          has_private_verification: false,
+          reported_at: "2026-12-28T09:00:00Z",
+          status: "active",
+          created_at: "2026-12-28T09:00:00Z",
+          updated_at: "2026-12-28T09:00:00Z",
+        },
+      ],
+      meta: { page: 1, page_size: 50, total_items: 2, total_pages: 1 },
+    });
+
+    vi.mocked(matchService.searchMatches).mockResolvedValueOnce({
+      lost_item_id: 50,
+      matches: [
+        {
+          match_id: 905,
+          lost_item_id: 50,
+          found_item_id: 3,
+          overall_score: 0.35,
+          evidence_coverage: 0.85,
+          signals: { image: 0.3, semantic: 0.35, attributes: 0.2, journey: null, location_time: 0.8 },
+          missing_signals: [],
+          conflicting_attributes: ["category conflict: keys vs bag"],
+          candidate_tier: "weak_candidate",
+          explanation: "Incompatible bag entry that must never display.",
+          found_item_preview: {
+            id: 3,
+            item_name: "Found Bag",
+            category: "bag",
+            description: "Black backpack",
+            has_image: false,
+          },
+          status: "suggested",
+          created_at: "2026-12-28T09:10:00Z",
+        },
+      ],
+      warnings: [],
+      message: "No compatible matches.",
+      ownership_note: "Match score ranks similarity only.",
+    });
+
+    render(
+      <MemoryRouter>
+        <SearchItemsPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Run AI Matching Search/i })).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("button", { name: /Run AI Matching Search/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Found Bag/i)).not.toBeInTheDocument();
+      expect(screen.getByText(/No compatible matching candidates/i)).toBeInTheDocument();
+    });
+
+    // Compatible alias (bag vs backpack) stays visible in LostItemInboxPage while keys vs bag stays hidden
+    cleanup();
+    vi.mocked(matchService.getLostItemsInbox).mockResolvedValueOnce({
+      items: [
+        {
+          lost_item_id: 51,
+          item_name: "Black Laptop Bag",
+          category: "bag",
+          item_status: "active",
+          has_image: false,
+          total_matches: 1,
+          highest_score: 0.81,
+          contacted_finders: 0,
+          pending_conversations: 1,
+          unread_messages: 0,
+          high_matches: 1,
+          medium_matches: 0,
+          low_matches: 0,
+          reported_at: "2026-12-28T09:00:00Z",
+        },
+      ],
+    });
+    vi.mocked(matchService.getLostItemMatchInbox).mockResolvedValueOnce({
+      lost_item: {
+        lost_item_id: 51,
+        item_name: "Black Laptop Bag",
+        category: "bag",
+        item_status: "active",
+        has_image: false,
+        total_matches: 1,
+        highest_score: 0.81,
+        contacted_finders: 0,
+        pending_conversations: 1,
+        unread_messages: 0,
+        high_matches: 1,
+        medium_matches: 0,
+        low_matches: 0,
+        reported_at: "2026-12-28T09:00:00Z",
+      },
+      candidates: [
+        {
+          match_id: 906,
+          lost_item_id: 51,
+          found_item_id: 99,
+          found_item_name: "Dark Backpack",
+          found_item_description: "Dark backpack near gate",
+          found_item_category: "backpack",
+          has_found_image: false,
+          finder_display_name: "Priya",
+          overall_score: 0.81,
+          priority_level: "high",
+          priority_label: "High Match",
+          explanation: "Compatible bag/backpack match.",
+          found_reported_at: "2026-12-28T09:15:00Z",
+          match_status: "suggested",
+          found_item_status: "active",
+          owner_contacted: false,
+          message_count: 0,
+          unread_count: 0,
+          verification_completed: false,
+          is_returned: false,
+          created_at: "2026-12-28T09:15:00Z",
+        },
+      ],
+      meta: { page: 1, page_size: 10, total_items: 1, total_pages: 1 },
+      score_disclaimer: "Match score indicates similarity only.",
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/inbox/51"]}>
+        <Routes>
+          <Route path="/inbox/:lostItemId" element={<LostItemInboxPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Dark Backpack")).toBeInTheDocument();
     });
   });
 });

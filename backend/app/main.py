@@ -6,11 +6,11 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.database import Base, engine, get_db
+from app.database import Base, SessionLocal, engine, get_db
 from app.routers import (
     admin,
     auth,
@@ -48,6 +48,23 @@ def create_app(ai_service_override: AIAgentService = None) -> FastAPI:
         elif settings.database_url.lower().startswith("sqlite"):
             logger.warning(
                 "Running in production with SQLite DATABASE_URL; configure managed PostgreSQL for multi-instance or cloud hosting."
+            )
+
+        # Idempotently mark any historical category-incompatible matches as rejected without deleting history
+        try:
+            if inspect(engine).has_table("matches") and inspect(engine).has_table("items"):
+                from app.services import matching_service
+
+                with SessionLocal() as cleanup_db:
+                    cleaned = matching_service.reject_incompatible_matches(cleanup_db)
+                    if cleaned:
+                        logger.info(
+                            "Marked %d historical incompatible match(es) rejected during startup.",
+                            cleaned,
+                        )
+        except Exception as exc:
+            logger.warning(
+                "Startup incompatible-match cleanup skipped: %s", exc.__class__.__name__
             )
 
         service = ai_service_override or AIAgentService(settings=settings)

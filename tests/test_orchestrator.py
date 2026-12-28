@@ -131,7 +131,9 @@ def test_orchestrator_ranks_strong_candidate_above_negative_cases(
     )
 
     assert out.status == ProcessingStatus.SUCCESS
-    assert len(out.ranked_matches) == 3
+    # Incompatible category (wallet vs bag) is rejected before scoring; only compatible bags remain
+    assert len(out.ranked_matches) == 2
+    assert any("Skipped found report FOUND_WALLET" in w for w in out.warnings)
     top = out.ranked_matches[0]
     assert top.found_report.report_id == "FOUND_PRIYA"
     assert top.rank == 1
@@ -146,10 +148,7 @@ def test_orchestrator_ranks_strong_candidate_above_negative_cases(
     assert conflict_res.rank > top.rank
     assert conflict_res.candidate_tier == CandidateTier.MANUAL_REVIEW
 
-    # Wallet must rank last as weak candidate
-    wallet_res = out.ranked_matches[-1]
-    assert wallet_res.found_report.report_id == "FOUND_WALLET"
-    assert wallet_res.candidate_tier == CandidateTier.WEAK_CANDIDATE
+    assert all(m.found_report.report_id != "FOUND_WALLET" for m in out.ranked_matches)
     assert len(out.notifications) >= 1
 
 

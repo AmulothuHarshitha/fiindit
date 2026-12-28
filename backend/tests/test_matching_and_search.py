@@ -86,21 +86,20 @@ def test_matching_search_and_adaptive_expansion(client: TestClient) -> None:
         == 403
     )
 
-    # Rahul runs AI matching
+    # Rahul runs AI matching -> incompatible brown wallet is excluded before scoring/creation; Priya's bag matches cleanly
     search = client.post(f"/api/v1/matching/search/{lost_id}", headers=rahul_h)
     assert search.status_code == 200, search.text
     data = search.json()
-    assert len(data["matches"]) == 2
+    assert len(data["matches"]) == 1
+    assert any("incompatible item category" in w.lower() for w in data["warnings"])
     top = data["matches"][0]
-    bottom = data["matches"][1]
     assert top["found_item_id"] == priya_id
-    assert bottom["found_item_id"] == wallet_id
-    assert top["overall_score"] > bottom["overall_score"]
+    assert all(m["found_item_id"] != wallet_id for m in data["matches"])
     assert top["signals"]["image"] is not None
     assert top["signals"]["semantic"] is not None
     assert top["evidence_coverage"] > 0.0
 
-    # Adaptive search expansion
+    # Adaptive search expansion also excludes incompatible categories
     expand = client.post(
         f"/api/v1/matching/expand-search/{lost_id}",
         headers=rahul_h,
@@ -124,7 +123,244 @@ def test_matching_search_and_adaptive_expansion(client: TestClient) -> None:
     exp_data = expand.json()
     assert exp_data["search_level"] >= 2
     assert priya_id in exp_data["candidate_item_ids"]
+    assert wallet_id not in exp_data["candidate_item_ids"]
     assert len(exp_data["candidate_item_ids"]) == len(set(exp_data["candidate_item_ids"]))
+
+
+def test_strict_category_compatibility_and_legacy_cleanup(client: TestClient, db_session) -> None:
+    from app.models.item import Item
+    from app.models.match import Match
+    from app.models.notification import Notification
+    from app.models.recovery_point import RecoveryPoint
+    from app.models.verification import Verification
+    from app.services import matching_service
+
+    owner_h, _ = register_and_login(client, "Cat Owner", "cat_owner@example.com")
+    finder_h, _ = register_and_login(client, "Cat Finder", "cat_finder@example.com")
+
+    same_img = make_png_bytes((25, 25, 30), accent_rgb=(210, 45, 45))
+
+    # 1. keys vs bag -> rejected even when photo & location match closely
+    lost_keys = client.post(
+        "/api/v1/items/lost",
+        headers=owner_h,
+        data={
+            "item_name": "Hostel Room Keys",
+            "category": "keys",
+            "description": "Silver keys with red charm lost at main gate.",
+            "color": "silver",
+            "private_features": json.dumps([
+                {"feature_id": "pf_k1", "question": "Key tag text?", "answer": "B-204"}
+            ]),
+            "location": "Main Gate",
+            "latitude": "16.2334",
+            "longitude": "80.5509",
+        },
+        files={"image": ("keys.png", same_img, "image/png")},
+    ).json()
+
+    found_bag = client.post(
+        "/api/v1/items/found",
+        headers=finder_h,
+        data={
+            "item_name": "Black Bag",
+            "category": "bag",
+            "description": "Black bag found at main gate.",
+            "color": "black",
+            "location": "Main Gate",
+            "latitude": "16.2334",
+            "longitude": "80.5509",
+        },
+        files={"image": ("bag.png", same_img, "image/png")},
+    ).json()
+
+    # Auto-match created 0 matches & 0 alerts
+    assert (
+        client.get(f"/api/v1/matching/my-matches?lost_item_id={lost_keys['id']}", headers=owner_h)
+        .json()["lost_matches"]
+        == []
+    )
+    assert client.get("/api/v1/notifications", headers=owner_h).json()["items"] == []
+
+    # Manual search also rejects keys vs bag with 0 persisted matches
+    manual_keys_search = client.post(
+        f"/api/v1/matching/search/{lost_keys['id']}", headers=owner_h
+    )
+    assert manual_keys_search.status_code == 200
+    assert manual_keys_search.json()["matches"] == []
+    assert (
+        db_session.query(Match).filter(Match.lost_item_id == lost_keys["id"]).count() == 0
+    )
+
+    # 2. keys vs key (alias normalization) -> eligible for AI scoring & match creation
+    found_key = client.post(
+        "/api/v1/items/found",
+        headers=finder_h,
+        data={
+            "item_name": "Silver Key",
+            "category": "key",
+            "description": "Found silver key at main gate.",
+            "color": "silver",
+            "location": "Main Gate",
+            "latitude": "16.2334",
+            "longitude": "80.5509",
+        },
+        files={"image": ("found_key.png", same_img, "image/png")},
+    ).json()
+
+    keys_matches = client.post(
+        f"/api/v1/matching/search/{lost_keys['id']}", headers=owner_h
+    ).json()["matches"]
+    assert len(keys_matches) == 1
+    assert keys_matches[0]["found_item_id"] == found_key["id"]
+
+    # 3. phone vs wallet -> rejected
+    lost_phone = client.post(
+        "/api/v1/items/lost",
+        headers=owner_h,
+        data={
+            "item_name": "Lost Phone",
+            "category": "phone",
+            "description": "Black smartphone lost near canteen.",
+            "location": "Canteen",
+        },
+        files={"image": ("phone.png", same_img, "image/png")},
+    ).json()
+    client.post(
+        "/api/v1/items/found",
+        headers=finder_h,
+        data={
+            "item_name": "Leather Wallet",
+            "category": "wallet",
+            "description": "Black wallet found near canteen.",
+            "location": "Canteen",
+        },
+        files={"image": ("wallet2.png", same_img, "image/png")},
+    )
+    phone_search = client.post(
+        f"/api/v1/matching/search/{lost_phone['id']}", headers=owner_h
+    ).json()
+    assert phone_search["matches"] == []
+
+    # 4. bag vs backpack -> follows documented alias rules and stays compatible
+    lost_bag = client.post(
+        "/api/v1/items/lost",
+        headers=owner_h,
+        data={
+            "item_name": "Campus Bag",
+            "category": "bag",
+            "description": "Black laptop bag lost at main gate.",
+            "color": "black",
+            "location": "Main Gate",
+        },
+        files={"image": ("lbag.png", same_img, "image/png")},
+    ).json()
+    found_backpack = client.post(
+        "/api/v1/items/found",
+        headers=finder_h,
+        data={
+            "item_name": "Dark Backpack",
+            "category": "backpack",
+            "description": "Dark backpack found at main gate.",
+            "color": "black",
+            "location": "Main Gate",
+        },
+        files={"image": ("fbackpack.png", same_img, "image/png")},
+    ).json()
+    bag_search = client.post(
+        f"/api/v1/matching/search/{lost_bag['id']}", headers=owner_h
+    ).json()
+    assert any(m["found_item_id"] == found_backpack["id"] for m in bag_search["matches"])
+
+    # 5. Legacy incompatible match in DB: blocked from views, verification & handover, and safely rejected without deleting history
+    rp = RecoveryPoint(
+        name="Security Desk",
+        location="Main Gate",
+        latitude=16.2334,
+        longitude=80.5509,
+        is_active=True,
+    )
+    db_session.add(rp)
+    db_session.flush()
+
+    legacy_bad = Match(
+        lost_item_id=lost_keys["id"],
+        found_item_id=found_bag["id"],
+        overall_score=0.3451,
+        evidence_coverage=0.85,
+        explanation="Legacy false positive keys vs bag",
+        status="suggested",
+    )
+    db_session.add(legacy_bad)
+    db_session.flush()
+
+    legacy_ver = Verification(
+        match_id=legacy_bad.id,
+        owner_id=db_session.get(Item, lost_keys["id"]).owner_id,
+        session_id="ver_legacy_incompat",
+        verification_question='[{"question_id":"pf_k1","question_text":"Key tag text?"}]',
+        hashed_answer="[]",
+        attempts=0,
+        max_attempts=0,
+        expires_at=datetime(2030, 1, 1, tzinfo=timezone.utc),
+        status="verified",
+    )
+    legacy_notif = Notification(
+        user_id=db_session.get(Item, lost_keys["id"]).owner_id,
+        title="Possible Match Found!",
+        message="Legacy false alert",
+        notification_type="potential_match",
+        related_item_id=lost_keys["id"],
+        related_match_id=legacy_bad.id,
+        is_read=False,
+    )
+    db_session.add_all([legacy_ver, legacy_notif])
+    db_session.commit()
+
+    # Excluded from active views & notifications
+    my_m = client.get("/api/v1/matching/my-matches", headers=owner_h).json()["lost_matches"]
+    assert all(m["match_id"] != legacy_bad.id for m in my_m)
+    inbox = client.get(f"/api/v1/matching/inbox/{lost_keys['id']}", headers=owner_h).json()["candidates"]
+    assert all(c["match_id"] != legacy_bad.id for c in inbox)
+    notif_ids = [n["id"] for n in client.get("/api/v1/notifications", headers=owner_h).json()["items"]]
+    assert legacy_notif.id not in notif_ids
+
+    # Blocked from ownership verification & handover
+    assert (
+        client.post(f"/api/v1/verification/{legacy_bad.id}/start", headers=owner_h, json={}).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"/api/v1/recovery-points/matches/{legacy_bad.id}/select",
+            headers=owner_h,
+            json={"recovery_point_id": rp.id},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"/api/v1/recovery-points/matches/{legacy_bad.id}/propose-location",
+            headers=owner_h,
+            json={
+                "place_name": "Campus Gate",
+                "address": "Main Gate Road",
+                "latitude": 16.2334,
+                "longitude": 80.5509,
+            },
+        ).status_code
+        == 409
+    )
+
+    # Safe startup cleanup marks status='rejected' while preserving Match, Item, Verification, Notification records
+    rejected_count = matching_service.reject_incompatible_matches(db_session)
+    assert rejected_count >= 1
+    db_session.expire_all()
+    assert db_session.get(Match, legacy_bad.id).status == "rejected"
+    assert db_session.get(Verification, legacy_ver.id) is not None
+    assert db_session.get(Notification, legacy_notif.id).is_read is True
+    assert db_session.get(Item, lost_keys["id"]) is not None
+    assert db_session.get(Item, found_bag["id"]) is not None
 
 
 def test_matching_returns_503_when_models_unavailable(db_session, test_settings) -> None:

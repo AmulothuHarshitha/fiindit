@@ -24,6 +24,7 @@ import { EmptyState } from "../components/common/EmptyState";
 import { LoadingSkeleton } from "../components/common/LoadingSkeleton";
 import { StatusBadge } from "../components/common/StatusBadge";
 import { parseApiError } from "../utils/error";
+import { areFrontendCategoriesCompatible } from "../utils/category";
 import { formatDateTime, formatScorePercent } from "../utils/format";
 
 const FILTER_OPTIONS: { value: InboxFilterOption; label: string }[] = [
@@ -110,7 +111,13 @@ export const LostItemInboxPage: React.FC = () => {
           page,
           page_size: pageSize,
         });
-        setDetail(res);
+        const compatibleCandidates = res.candidates.filter((c) =>
+          areFrontendCategoriesCompatible(res.lost_item.category, c.found_item_category)
+        );
+        setDetail({
+          ...res,
+          candidates: compatibleCandidates,
+        });
       } catch (err) {
         if (!silent) {
           setError(parseApiError(err).message);
@@ -347,8 +354,16 @@ export const LostItemInboxPage: React.FC = () => {
           ) : !detail || detail.candidates.length === 0 ? (
             <EmptyState
               icon={Inbox}
-              title="No matching Found Items for this filter"
-              description="Try switching to All Potential Matches or running AI Discovery for this lost item."
+              title={
+                filterBy === "all"
+                  ? "No compatible Found Item matches yet"
+                  : "No matching Found Items for this filter"
+              }
+              description={
+                filterBy === "all"
+                  ? "No category-compatible found-item reports match this lost item yet. Incompatible categories are excluded automatically."
+                  : "Try switching to All Potential Matches or running AI Discovery for this lost item."
+              }
               action={
                 filterBy !== "all" ? (
                   <button

@@ -45,6 +45,7 @@ import { EmptyState } from "../components/common/EmptyState";
 import { LoadingSkeleton } from "../components/common/LoadingSkeleton";
 import { StatusBadge } from "../components/common/StatusBadge";
 import { formatDateTime, formatScorePercent, formatTierLabel } from "../utils/format";
+import { areFrontendCategoriesCompatible } from "../utils/category";
 import { parseApiError } from "../utils/error";
 
 export const DashboardPage: React.FC = () => {
@@ -61,6 +62,8 @@ export const DashboardPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const avatarRef = useRef<HTMLDivElement | null>(null);
+  const itemsRef = useRef<Item[]>([]);
+  itemsRef.current = items;
 
   useEffect(() => {
     const closeMenu = (ev: MouseEvent) => {
@@ -91,8 +94,20 @@ export const DashboardPage: React.FC = () => {
         setItems(itemRes.items);
         setNotifications(notifRes.items);
         setUnreadCount(notifRes.unread_count);
-        setLostMatches(matchRes.lost_matches || []);
-        setFoundMatchNotices(matchRes.found_matches || []);
+        setLostMatches(
+          (matchRes.lost_matches || []).filter((m) =>
+            areFrontendCategoriesCompatible(
+              m.lost_item_preview?.category,
+              m.found_item_preview?.category
+            )
+          )
+        );
+        setFoundMatchNotices(
+          (matchRes.found_matches || []).filter((n) => {
+            const myFound = itemRes.items.find((i) => i.id === n.found_item_id);
+            return areFrontendCategoriesCompatible(n.lost_item_category, myFound?.category);
+          })
+        );
         setInboxItems(inboxRes.items || []);
         setHealth(healthRes);
       })
@@ -122,8 +137,20 @@ export const DashboardPage: React.FC = () => {
         setUnreadCount(notifRes.unread_count);
       }
       if (matchRes) {
-        setLostMatches(matchRes.lost_matches || []);
-        setFoundMatchNotices(matchRes.found_matches || []);
+        setLostMatches(
+          (matchRes.lost_matches || []).filter((m) =>
+            areFrontendCategoriesCompatible(
+              m.lost_item_preview?.category,
+              m.found_item_preview?.category
+            )
+          )
+        );
+        setFoundMatchNotices(
+          (matchRes.found_matches || []).filter((n) => {
+            const myFound = itemsRef.current.find((i) => i.id === n.found_item_id);
+            return areFrontendCategoriesCompatible(n.lost_item_category, myFound?.category);
+          })
+        );
       }
       if (inboxRes) {
         setInboxItems(inboxRes.items || []);

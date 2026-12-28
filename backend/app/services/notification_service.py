@@ -15,6 +15,7 @@ from app.schemas.notification import (
 from app.services.ai_agent_service import AIAgentService
 from app.services.realtime_service import realtime_broker
 from app.utils.exceptions import AppHTTPException
+from core.category_rules import are_categories_compatible
 from core.schemas import (
     CandidateTier,
     NotificationInput,
@@ -123,6 +124,19 @@ def create_smart_match_alert(
         return None
     if lost_item.owner_id == found_item.owner_id:
         return None
+    l_attrs = lost_item.identifying_features if isinstance(lost_item.identifying_features, dict) else {}
+    f_attrs = found_item.identifying_features if isinstance(found_item.identifying_features, dict) else {}
+    if not are_categories_compatible(
+        lost_category=lost_item.category or l_attrs.get("category"),
+        found_category=found_item.category or f_attrs.get("category"),
+        lost_item_type=l_attrs.get("item_type"),
+        found_item_type=f_attrs.get("item_type"),
+        lost_name=lost_item.item_name,
+        found_name=found_item.item_name,
+        lost_description=lost_item.description,
+        found_description=found_item.description,
+    )[0]:
+        return None
 
     event_key = f"smart_match_alert:m{match_row.id}:u{lost_item.owner_id}"
     existing = db.scalar(
@@ -186,31 +200,78 @@ def create_smart_match_alert(
     )
 
 
+def _is_incompatible_match_notification(
+    db: Session, notif: Notification, compat_cache: Dict[int, bool]
+) -> bool:
+    """Exclude alerts tied to category-incompatible matches from active notifications."""
+    match_id = notif.related_match_id
+    if match_id is None:
+        return False
+    if match_id in compat_cache:
+        return not compat_cache[match_id]
+
+    match_obj = db.get(Match, match_id)
+    if match_obj is None:
+        compat_cache[match_id] = True
+        return False
+
+    lost_item = db.get(Item, match_obj.lost_item_id)
+    found_item = db.get(Item, match_obj.found_item_id)
+    if lost_item is None or found_item is None:
+        compat_cache[match_id] = True
+        return False
+
+    l_attrs = lost_item.identifying_features if isinstance(lost_item.identifying_features, dict) else {}
+    f_attrs = found_item.identifying_features if isinstance(found_item.identifying_features, dict) else {}
+    is_compat = are_categories_compatible(
+        lost_category=lost_item.category or l_attrs.get("category"),
+        found_category=found_item.category or f_attrs.get("category"),
+        lost_item_type=l_attrs.get("item_type"),
+        found_item_type=f_attrs.get("item_type"),
+        lost_name=lost_item.item_name,
+        found_name=found_item.item_name,
+        lost_description=lost_item.description,
+        found_description=found_item.description,
+    )[0]
+    compat_cache[match_id] = is_compat
+    return not is_compat
+
+
 def list_user_notifications(
     db: Session, user_id: int, limit: int = 50, offset: int = 0
 ) -> NotificationListResponse:
-    rows = db.scalars(
+    all_rows = db.scalars(
         select(Notification)
         .where(Notification.user_id == user_id)
         .order_by(desc(Notification.created_at), desc(Notification.id))
-        .offset(offset)
-        .limit(limit)
     ).all()
-    unread = get_unread_count(db, user_id)
+    compat_cache: Dict[int, bool] = {}
+    filtered = [
+        r
+        for r in all_rows
+        if not _is_incompatible_match_notification(db, r, compat_cache)
+    ]
+    unread = sum(1 for r in filtered if not r.is_read)
+    paged = filtered[offset : offset + limit]
     return NotificationListResponse(
-        items=[NotificationResponse.model_validate(r) for r in rows],
+        items=[NotificationResponse.model_validate(r) for r in paged],
         unread_count=unread,
     )
 
 
 def get_unread_count(db: Session, user_id: int) -> int:
-    count = db.scalar(
-        select(func.count(Notification.id)).where(
+    unread_rows = db.scalars(
+        select(Notification).where(
             Notification.user_id == user_id,
             Notification.is_read.is_(False),
         )
+    ).all()
+    compat_cache: Dict[int, bool] = {}
+    return sum(
+        1
+        for r in unread_rows
+        if not _is_incompatible_match_notification(db, r, compat_cache)
     )
-    return int(count or 0)
 
 
 def mark_notification_read(

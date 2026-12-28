@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -38,6 +38,7 @@ from app.services.ai_agent_service import AIAgentService
 from app.utils.exceptions import AppHTTPException
 from app.utils.file_validation import resolve_stored_image_path
 from app.utils.pagination import build_pagination_meta
+from core.category_rules import are_categories_compatible
 from core.logger import get_logger
 from core.scoring import classify_candidate, evaluate_location_time_compatibility
 from core.schemas import (
@@ -62,6 +63,112 @@ def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def are_items_category_compatible(lost_item: Item, found_item: Item) -> Tuple[bool, str]:
+    """Enforce canonical category & item-type compatibility between two ORM Item rows."""
+    lost_attrs = lost_item.identifying_features if isinstance(lost_item.identifying_features, dict) else {}
+    found_attrs = found_item.identifying_features if isinstance(found_item.identifying_features, dict) else {}
+    return are_categories_compatible(
+        lost_category=lost_item.category or lost_attrs.get("category"),
+        found_category=found_item.category or found_attrs.get("category"),
+        lost_item_type=lost_attrs.get("item_type"),
+        found_item_type=found_attrs.get("item_type"),
+        lost_name=lost_item.item_name,
+        found_name=found_item.item_name,
+        lost_description=lost_item.description,
+        found_description=found_item.description,
+    )
+
+
+def reject_incompatible_matches(db: Session) -> int:
+    """Safely mark existing category-incompatible matches as rejected without deleting history."""
+    rows = list(
+        db.scalars(
+            select(Match).where(
+                Match.status.notin_(
+                    [MatchStatus.REJECTED.value, MatchStatus.MANUAL_REJECTED.value]
+                )
+            )
+        ).all()
+    )
+    if not rows:
+        return 0
+
+    rejected_count = 0
+    affected_item_ids: set = set()
+    rejected_match_ids: List[int] = []
+
+    for match_row in rows:
+        if match_row.owner_handover_confirmed and match_row.finder_handover_confirmed:
+            continue
+        lost_item = db.get(Item, match_row.lost_item_id)
+        found_item = db.get(Item, match_row.found_item_id)
+        if lost_item is None or found_item is None:
+            continue
+        compat, reason = are_items_category_compatible(lost_item, found_item)
+        if compat:
+            continue
+
+        match_row.status = MatchStatus.REJECTED.value
+        suffix = f" [Rejected due to incompatible item categories: {reason}]"
+        if suffix not in (match_row.explanation or ""):
+            match_row.explanation = ((match_row.explanation or "").strip() + suffix).strip()
+        db.add(match_row)
+        rejected_count += 1
+        rejected_match_ids.append(match_row.id)
+        affected_item_ids.add(lost_item.id)
+        affected_item_ids.add(found_item.id)
+
+    if rejected_count == 0:
+        return 0
+
+    db.flush()
+
+    if rejected_match_ids:
+        unread_notifs = list(
+            db.scalars(
+                select(Notification).where(
+                    Notification.related_match_id.in_(rejected_match_ids),
+                    Notification.is_read.is_(False),
+                )
+            ).all()
+        )
+        for notif in unread_notifs:
+            notif.is_read = True
+            db.add(notif)
+
+    # Restore items stuck in 'matched' state if no valid compatible non-rejected matches remain
+    for item_id in affected_item_ids:
+        item_obj = db.get(Item, item_id)
+        if item_obj is None or item_obj.status != ItemStatus.MATCHED.value:
+            continue
+        remaining = list(
+            db.scalars(
+                select(Match).where(
+                    (
+                        (Match.lost_item_id == item_id)
+                        | (Match.found_item_id == item_id)
+                    ),
+                    Match.status.notin_(
+                        [MatchStatus.REJECTED.value, MatchStatus.MANUAL_REJECTED.value]
+                    ),
+                )
+            ).all()
+        )
+        has_valid_remaining = False
+        for m_other in remaining:
+            l_i = db.get(Item, m_other.lost_item_id)
+            f_i = db.get(Item, m_other.found_item_id)
+            if l_i is not None and f_i is not None and are_items_category_compatible(l_i, f_i)[0]:
+                has_valid_remaining = True
+                break
+        if not has_valid_remaining:
+            item_obj.status = ItemStatus.ACTIVE.value
+            db.add(item_obj)
+
+    db.commit()
+    return rejected_count
 
 
 def _to_phase1_item(
@@ -235,8 +342,13 @@ def _build_found_item_preview(
     )
 
 
-def _is_qualifying_auto_match(cand, min_score: float) -> bool:
+def _is_qualifying_auto_match(
+    cand, min_score: float, lost_item: Optional[Item] = None, found_item: Optional[Item] = None
+) -> bool:
     """Only auto-persist/auto-notify candidates meeting score thresholds without category conflict."""
+    if lost_item is not None and found_item is not None:
+        if not are_items_category_compatible(lost_item, found_item)[0]:
+            return False
     if cand.overall_score < min_score:
         return False
     conflicts = (
@@ -396,12 +508,36 @@ async def search_matches_for_lost_item(
         )
 
     warnings: List[str] = []
+    compatible_found: List[Item] = []
+    skipped_incompatible = 0
+    for f_item in found_items:
+        compat, _ = are_items_category_compatible(lost_item, f_item)
+        if compat:
+            compatible_found.append(f_item)
+        else:
+            skipped_incompatible += 1
+
+    if skipped_incompatible > 0:
+        warnings.append(
+            f"Excluded {skipped_incompatible} active found-item report(s) due to incompatible item category."
+        )
+
+    if not compatible_found:
+        return MatchSearchResponse(
+            lost_item_id=lost_item.id,
+            matches=[],
+            warnings=warnings,
+            message=(
+                f"No category-compatible found-item reports match '{lost_item.category or lost_item.item_name}'."
+            ),
+        )
+
     lost_report, routes = _to_phase1_item(
         db, lost_item, settings, warnings, include_journeys=True
     )
     found_reports: List[ItemReport] = []
     found_map: Dict[str, Item] = {}
-    for f_item in found_items:
+    for f_item in compatible_found:
         rep, _ = _to_phase1_item(db, f_item, settings, warnings, include_journeys=False)
         found_reports.append(rep)
         found_map[rep.report_id] = f_item
@@ -429,6 +565,8 @@ async def search_matches_for_lost_item(
     summaries: List[MatchItemSummary] = []
     for cand in orch_out.ranked_matches:
         found_db = found_map[cand.found_report.report_id]
+        if not are_items_category_compatible(lost_item, found_db)[0]:
+            continue
         match_row = _persist_candidate_and_notify(
             db=db,
             ai_service=ai_service,
@@ -543,6 +681,7 @@ async def expand_search_for_lost_item(
     pool_reports = [
         _to_phase1_item(db, f_item, settings, warnings, include_journeys=False)[0]
         for f_item in found_items
+        if are_items_category_compatible(lost_item, f_item)[0]
     ]
 
     routes = list(request.routes) or journey_routes
@@ -626,6 +765,9 @@ def get_match_detail(
         thresholds=ai_service.agent_config.scoring_thresholds,
     )
 
+    cat_compat, cat_reason = are_items_category_compatible(lost_item, found_item)
+    conflicting_attrs = [] if cat_compat else [cat_reason]
+
     return MatchItemSummary(
         match_id=match_row.id,
         lost_item_id=match_row.lost_item_id,
@@ -641,7 +783,7 @@ def get_match_detail(
             location_time=match_row.location_time_score,
         ),
         missing_signals=[],
-        conflicting_attributes=[],
+        conflicting_attributes=conflicting_attrs,
         candidate_tier=tier.value,
         explanation=match_row.explanation,
         location_context=_build_location_context(
@@ -678,14 +820,18 @@ async def run_matching_for_lost_item_auto(
     ):
         return []
 
-    found_items = db.scalars(
-        select(Item).where(
-            Item.report_type == ItemReportType.FOUND.value,
-            Item.status == ItemStatus.ACTIVE.value,
-            Item.id != lost_item.id,
-            Item.owner_id != lost_item.owner_id,
-        )
-    ).all()
+    found_items = [
+        fi
+        for fi in db.scalars(
+            select(Item).where(
+                Item.report_type == ItemReportType.FOUND.value,
+                Item.status == ItemStatus.ACTIVE.value,
+                Item.id != lost_item.id,
+                Item.owner_id != lost_item.owner_id,
+            )
+        ).all()
+        if are_items_category_compatible(lost_item, fi)[0]
+    ]
     if not found_items:
         return []
 
@@ -725,9 +871,9 @@ async def run_matching_for_lost_item_auto(
 
     persisted: List[Match] = []
     for cand in orch_out.ranked_matches:
-        if not _is_qualifying_auto_match(cand, min_score):
-            continue
         found_db = found_map[cand.found_report.report_id]
+        if not _is_qualifying_auto_match(cand, min_score, lost_item=lost_item, found_item=found_db):
+            continue
         match_row = _persist_candidate_and_notify(
             db=db,
             ai_service=ai_service,
@@ -757,16 +903,20 @@ async def run_matching_for_found_item_auto(
     ):
         return []
 
-    lost_items = db.scalars(
-        select(Item)
-        .where(
-            Item.report_type == ItemReportType.LOST.value,
-            Item.status == ItemStatus.ACTIVE.value,
-            Item.id != found_item.id,
-            Item.owner_id != found_item.owner_id,
-        )
-        .order_by(Item.created_at.desc())
-    ).all()
+    lost_items = [
+        li
+        for li in db.scalars(
+            select(Item)
+            .where(
+                Item.report_type == ItemReportType.LOST.value,
+                Item.status == ItemStatus.ACTIVE.value,
+                Item.id != found_item.id,
+                Item.owner_id != found_item.owner_id,
+            )
+            .order_by(Item.created_at.desc())
+        ).all()
+        if are_items_category_compatible(li, found_item)[0]
+    ]
     if not lost_items:
         return []
 
@@ -804,7 +954,9 @@ async def run_matching_for_found_item_auto(
         lost_owner_name = lost_owner.full_name if lost_owner else None
 
         for cand in orch_out.ranked_matches:
-            if not _is_qualifying_auto_match(cand, min_score):
+            if not _is_qualifying_auto_match(
+                cand, min_score, lost_item=lost_item, found_item=found_item
+            ):
                 continue
             match_row = _persist_candidate_and_notify(
                 db=db,
@@ -859,6 +1011,8 @@ def list_my_matches(
             continue
         found_item = db.get(Item, match_row.found_item_id)
         if found_item is None or found_item.owner_id == current_user.id:
+            continue
+        if not are_items_category_compatible(lost_item, found_item)[0]:
             continue
 
         lost_rep, routes = _to_phase1_item(
@@ -928,6 +1082,8 @@ def list_my_matches(
             continue
         lost_item = db.get(Item, match_row.lost_item_id)
         if lost_item is None or lost_item.owner_id == current_user.id:
+            continue
+        if not are_items_category_compatible(lost_item, found_item)[0]:
             continue
         owner_user = db.get(User, lost_item.owner_id)
         owner_display_name = (
@@ -1110,6 +1266,9 @@ def list_lost_item_inbox_overview(
         fi = found_map.get(m.found_item_id)
         if fi is None or fi.owner_id == current_user.id:
             continue
+        li = next((x for x in lost_items if x.id == m.lost_item_id), None)
+        if li is None or not are_items_category_compatible(li, fi)[0]:
+            continue
         matches_by_lost[m.lost_item_id].append(m)
         valid_match_ids.append(m.id)
 
@@ -1197,6 +1356,8 @@ def get_lost_item_match_inbox(
     for m in all_matches:
         fi = found_map.get(m.found_item_id)
         if fi is None or fi.owner_id == current_user.id:
+            continue
+        if not are_items_category_compatible(lost_item, fi)[0]:
             continue
         valid_matches.append(m)
 
@@ -1342,5 +1503,11 @@ def get_inbox_candidate_found_image_path(
             status_code=404,
             error_code="IMAGE_NOT_FOUND",
             message="No photograph uploaded for this found item.",
+        )
+    if not are_items_category_compatible(lost_item, found_item)[0]:
+        raise AppHTTPException(
+            status_code=404,
+            error_code="MATCH_NOT_FOUND",
+            message="Candidate match is not active for this lost item.",
         )
     return resolve_stored_image_path(found_item.image_path, settings.upload_path)

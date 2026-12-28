@@ -24,6 +24,7 @@ import { LoadingSkeleton } from "../components/common/LoadingSkeleton";
 import { ScoreBar } from "../components/common/ScoreBar";
 import { StatusBadge } from "../components/common/StatusBadge";
 import { parseApiError } from "../utils/error";
+import { areFrontendCategoriesCompatible } from "../utils/category";
 import { formatDateTime, formatScorePercent, formatTierLabel } from "../utils/format";
 
 const DEMO_ROUTES: RouteDefinition[] = [
@@ -170,6 +171,14 @@ export const SearchItemsPage: React.FC = () => {
     const query = textFilter.trim().toLowerCase();
     const locQuery = locationFilter.trim().toLowerCase();
     const list = searchResult.matches.filter((m) => {
+      if (
+        !areFrontendCategoriesCompatible(
+          selectedItem?.category || m.lost_item_preview?.category,
+          m.found_item_preview?.category
+        )
+      ) {
+        return false;
+      }
       if (tierFilter !== "all" && m.candidate_tier !== tierFilter) return false;
       if (query) {
         const previewText = [
@@ -201,7 +210,7 @@ export const SearchItemsPage: React.FC = () => {
       }
       return b.overall_score - a.overall_score;
     });
-  }, [searchResult, textFilter, locationFilter, tierFilter, sortBy]);
+  }, [searchResult, selectedItem?.category, textFilter, locationFilter, tierFilter, sortBy]);
 
   return (
     <div className="space-y-6">
@@ -376,8 +385,15 @@ export const SearchItemsPage: React.FC = () => {
               </div>
 
               {/* Match Cards */}
-              <div className="grid gap-5 lg:grid-cols-2">
-                {filteredMatches.map((match) => (
+              {filteredMatches.length === 0 ? (
+                <EmptyState
+                  icon={Compass}
+                  title="No compatible matching candidates"
+                  description="No found-item reports match this item's category and current filters."
+                />
+              ) : (
+                <div className="grid gap-5 lg:grid-cols-2">
+                  {filteredMatches.map((match) => (
                   <article key={match.match_id} className="card flex flex-col justify-between gap-4">
                     <div className="space-y-4">
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -483,8 +499,9 @@ export const SearchItemsPage: React.FC = () => {
                       </Link>
                     </div>
                   </article>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </section>

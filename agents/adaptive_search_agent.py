@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from agents.base_agent import BaseAgent
 from agents.config import AdaptiveSearchConfig
+from core.category_rules import are_categories_compatible
 from core.exceptions import AgentValidationError, FindItError
 from core.scoring import haversine_km
 from core.schemas import (
@@ -199,6 +200,16 @@ class AdaptiveSearchAgent(BaseAgent[AdaptiveSearchInput, AdaptiveSearchOutput]):
 
             for cand in validated_input.candidate_pool:
                 if cand.report_id in seen_ids:
+                    continue
+                cat_ok, _ = are_categories_compatible(
+                    lost_category=lost.item_category or lost.attributes.category,
+                    found_category=cand.item_category or cand.attributes.category,
+                    lost_item_type=lost.attributes.item_type,
+                    found_item_type=cand.attributes.item_type,
+                    lost_description=lost.description,
+                    found_description=cand.description,
+                )
+                if not cat_ok:
                     continue
                 if not self._within_time(lost, cand, current_time):
                     continue

@@ -12,6 +12,7 @@ from agents.multilingual_agent import MultilingualAgent
 from agents.notification_agent import NotificationAgent
 from agents.object_discrimination_agent import ObjectDiscriminationAgent
 from agents.semantic_matching_agent import SemanticMatchingAgent
+from core.category_rules import are_categories_compatible
 from core.exceptions import FindItError
 from core.scoring import (
     classify_candidate,
@@ -221,6 +222,21 @@ class OrchestratorAgent(BaseAgent[OrchestratorInput, OrchestratorOutput]):
                     found_report.item_category = found_ml.category
             elif found_report.item_category and not found_report.attributes.category:
                 found_report.attributes.category = found_report.item_category
+
+            # Strict category compatibility gate BEFORE image/semantic/location scoring
+            cat_ok, cat_reason = are_categories_compatible(
+                lost_category=lost_report.item_category or lost_report.attributes.category,
+                found_category=found_report.item_category or found_report.attributes.category,
+                lost_item_type=lost_report.attributes.item_type,
+                found_item_type=found_report.attributes.item_type,
+                lost_description=lost_report.description,
+                found_description=found_report.description,
+            )
+            if not cat_ok:
+                warnings.append(
+                    f"Skipped found report {found_report.report_id} before scoring ({cat_reason})."
+                )
+                continue
 
             # Step 3: Visual embeddings / image matching
             image_res = None

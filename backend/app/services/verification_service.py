@@ -3,7 +3,7 @@
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
@@ -39,6 +39,7 @@ from app.services.ai_agent_service import AIAgentService
 from app.utils.exceptions import AppHTTPException
 from app.utils.pagination import PaginatedResponse, build_pagination_meta
 from app.utils.rate_limit import rate_limiter
+from core.category_rules import are_categories_compatible
 from core.logger import get_logger
 from core.schemas import (
     NotificationType,
@@ -55,6 +56,45 @@ def _ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def _match_categories_compatible(
+    lost_item: Item, found_item: Optional[Item]
+) -> Tuple[bool, str]:
+    if found_item is None:
+        return True, "Category check skipped (found item missing)."
+    l_attrs = lost_item.identifying_features if isinstance(lost_item.identifying_features, dict) else {}
+    f_attrs = found_item.identifying_features if isinstance(found_item.identifying_features, dict) else {}
+    return are_categories_compatible(
+        lost_category=lost_item.category or l_attrs.get("category"),
+        found_category=found_item.category or f_attrs.get("category"),
+        lost_item_type=l_attrs.get("item_type"),
+        found_item_type=f_attrs.get("item_type"),
+        lost_name=lost_item.item_name,
+        found_name=found_item.item_name,
+        lost_description=lost_item.description,
+        found_description=found_item.description,
+    )
+
+
+def _ensure_match_eligible_for_verification(
+    db: Session, match: Match, lost_item: Optional[Item]
+) -> None:
+    if match.status in {MatchStatus.REJECTED.value, MatchStatus.MANUAL_REJECTED.value}:
+        raise AppHTTPException(
+            status_code=409,
+            error_code="MATCH_REJECTED",
+            message="Ownership verification cannot proceed on a rejected or incompatible match.",
+        )
+    if lost_item is not None:
+        found_item = db.get(Item, match.found_item_id)
+        compat, reason = _match_categories_compatible(lost_item, found_item)
+        if not compat:
+            raise AppHTTPException(
+                status_code=409,
+                error_code="INCOMPATIBLE_MATCH_CATEGORIES",
+                message=f"Ownership verification blocked due to incompatible item categories: {reason}",
+            )
 
 
 _audit_logger = get_logger("findit.backend.verification.audit")
@@ -240,7 +280,11 @@ def get_verification_context(
         )
     admin_review_public = _to_admin_review_public(admin_review)
 
-    if match.status == MatchStatus.VERIFIED.value:
+    if match.status in {MatchStatus.REJECTED.value, MatchStatus.MANUAL_REJECTED.value} or (
+        not _match_categories_compatible(lost_item, found_item)[0]
+    ):
+        v_status = "rejected"
+    elif match.status == MatchStatus.VERIFIED.value:
         v_status = VerificationStatus.VERIFIED.value
     elif ver is not None:
         v_status = ver.status
@@ -353,6 +397,8 @@ def start_verification(
             error_code="PERMISSION_DENIED",
             message="Only the lost item owner can start ownership verification.",
         )
+
+    _ensure_match_eligible_for_verification(db, match, lost_item)
 
     if match.status == MatchStatus.VERIFIED.value:
         raise AppHTTPException(
@@ -529,6 +575,8 @@ def recover_locked_verification(
             message="Only the lost item owner can start recovery verification.",
         )
 
+    _ensure_match_eligible_for_verification(db, match, lost_item)
+
     if match.status == MatchStatus.VERIFIED.value:
         raise AppHTTPException(
             status_code=409,
@@ -697,6 +745,10 @@ def answer_verification(
         )
 
     match_obj = db.get(Match, match_id)
+    if match_obj is not None:
+        _ensure_match_eligible_for_verification(
+            db, match_obj, db.get(Item, match_obj.lost_item_id)
+        )
     if match_obj is not None and match_obj.status == MatchStatus.VERIFIED.value:
         raise AppHTTPException(
             status_code=409,

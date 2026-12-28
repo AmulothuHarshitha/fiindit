@@ -3,6 +3,7 @@
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from agents.base_agent import BaseAgent
+from core.category_rules import are_categories_compatible, normalize_category_token
 from core.exceptions import FindItError
 from core.schemas import (
     ObjectDiscriminationInput,
@@ -55,6 +56,22 @@ def _compare_scalar_field(
         breakdown[field_name] = f"missing_{side}"
         return 0.0, 0.0
 
+    if field_name == "category":
+        norm_l = normalize_category_token(lost_val) or l_n
+        norm_f = normalize_category_token(found_val) or f_n
+        compat, _ = are_categories_compatible(lost_category=lost_val, found_category=found_val)
+        if compat:
+            if norm_l == norm_f:
+                common.append(f"category: {norm_l}")
+                breakdown[field_name] = "match"
+                return weight, weight
+            common.append(f"category: compatible ({lost_val} ~ {found_val})")
+            breakdown[field_name] = "compatible"
+            return weight * 0.9, weight
+        conflicts.append(f"category conflict: lost='{lost_val}' vs found='{found_val}'")
+        breakdown[field_name] = "conflict"
+        return 0.0, weight
+
     if field_name == "colour":
         compat, exact = _colours_compatible(l_n, f_n)
         if compat:
@@ -71,14 +88,31 @@ def _compare_scalar_field(
             common.append(f"item_type: {lost_val}")
             breakdown[field_name] = "match"
             return weight, weight
-        # Related subtypes (e.g., "laptop bag" vs "backpack" / "dark backpack")
+        # Related subtypes (e.g., "laptop bag" vs "backpack" / "dark backpack", or "key" vs "keys")
         l_tokens = set(l_n.split())
         f_tokens = set(f_n.split())
-        bag_words = {"bag", "backpack", "pack", "rucksack", "satchel"}
+        bag_words = {
+            "bag",
+            "bags",
+            "backpack",
+            "backpacks",
+            "pack",
+            "rucksack",
+            "satchel",
+            "handbag",
+            "tote",
+            "duffel",
+            "briefcase",
+        }
+        key_words = {"key", "keys", "keyring", "keyset", "fob"}
         if (l_tokens & bag_words) and (f_tokens & bag_words):
             common.append(f"item_type: both are bag/backpack variants ({lost_val} / {found_val})")
             breakdown[field_name] = "compatible"
             return weight * 0.85, weight
+        if (l_tokens & key_words) and (f_tokens & key_words):
+            common.append(f"item_type: both are key variants ({lost_val} / {found_val})")
+            breakdown[field_name] = "compatible"
+            return weight * 0.9, weight
         if l_tokens & f_tokens:
             common.append(f"item_type: related ({lost_val} / {found_val})")
             breakdown[field_name] = "compatible"
