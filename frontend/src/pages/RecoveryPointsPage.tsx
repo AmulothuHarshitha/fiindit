@@ -105,6 +105,7 @@ export const RecoveryPointsPage: React.FC = () => {
     text: string;
     key: number;
   } | null>(null);
+  const [adminLocationConfirmed, setAdminLocationConfirmed] = useState(true);
   const [isSyntheticDemo, setIsSyntheticDemo] = useState(true);
   const [savingPoint, setSavingPoint] = useState(false);
 
@@ -474,6 +475,7 @@ export const RecoveryPointsPage: React.FC = () => {
     setLatitude("");
     setLongitude("");
     setSelectionNotice(null);
+    setAdminLocationConfirmed(true);
     setIsSyntheticDemo(true);
   };
 
@@ -483,6 +485,7 @@ export const RecoveryPointsPage: React.FC = () => {
     setLocation(suggestion.fullLabel);
     setLatitude(latStr);
     setLongitude(lonStr);
+    setAdminLocationConfirmed(true);
     setError(null);
     setSelectionNotice((prev) => ({
       text: `Selected '${suggestion.placeName}' (${latStr}, ${lonStr}). Map marker and coordinates updated.`,
@@ -496,8 +499,35 @@ export const RecoveryPointsPage: React.FC = () => {
     setLocation(pt.location);
     setLandmark(pt.landmark || "");
     setDescription(pt.description || "");
-    setLatitude(String(pt.latitude));
-    setLongitude(String(pt.longitude));
+    const resolved = resolvedPointsMap[String(pt.id)];
+    const hasSavedValid = isValidCoordinatePoint(pt.latitude, pt.longitude);
+    if (hasSavedValid) {
+      setLatitude(String(pt.latitude));
+      setLongitude(String(pt.longitude));
+      setAdminLocationConfirmed(true);
+      setSelectionNotice(null);
+    } else if (
+      resolved?.status === "geocoded" &&
+      resolved.latitude !== null &&
+      resolved.longitude !== null
+    ) {
+      setLatitude(resolved.latitude.toFixed(6));
+      setLongitude(resolved.longitude.toFixed(6));
+      setAdminLocationConfirmed(false);
+      setSelectionNotice({
+        text: `OpenStreetMap candidate '${resolved.placeName || pt.name}' (${resolved.latitude.toFixed(
+          4
+        )}, ${resolved.longitude.toFixed(
+          4
+        )}) loaded for preview. Confirm below before saving.`,
+        key: Date.now(),
+      });
+    } else {
+      setLatitude("");
+      setLongitude("");
+      setAdminLocationConfirmed(false);
+      setSelectionNotice(null);
+    }
     setIsSyntheticDemo(pt.is_synthetic_demo);
     setError(null);
     setSuccessMsg(null);
@@ -510,6 +540,10 @@ export const RecoveryPointsPage: React.FC = () => {
     const coordErr = isValidCoordinatePair(latitude, longitude);
     if (coordErr) {
       setError(coordErr);
+      return;
+    }
+    if (editingPointId !== null && !adminLocationConfirmed) {
+      setError("Please confirm the verified map location before saving changes.");
       return;
     }
 
@@ -1513,8 +1547,23 @@ export const RecoveryPointsPage: React.FC = () => {
             onCoordinatesChange={(latVal, lonVal) => {
               setLatitude(latVal);
               setLongitude(lonVal);
+              setAdminLocationConfirmed(true);
             }}
           />
+          {editingPointId !== null && (
+            <label className="flex items-start gap-2 rounded-lg border border-violet-200 bg-violet-50/60 p-2.5 text-xs text-[#141236]">
+              <input
+                type="checkbox"
+                checked={adminLocationConfirmed}
+                onChange={(e) => setAdminLocationConfirmed(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                Confirm the displayed OpenStreetMap pin and coordinates match this Recovery Point
+                before saving.
+              </span>
+            </label>
+          )}
           <input
             type="text"
             aria-label="Recovery point landmark"

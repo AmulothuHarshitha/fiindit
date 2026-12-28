@@ -17,7 +17,11 @@ import {
   buildRecoveryPointDestinationUrl,
   resolvePublicAppOrigin,
 } from "../utils/qr";
-import { clearRouteCache } from "../utils/routing";
+import {
+  clearRecoveryPointGeocodeCache,
+  clearRouteCache,
+  resolveRecoveryPointLocation,
+} from "../utils/routing";
 
 vi.mock("../services/authService", () => ({
   authService: {
@@ -2398,6 +2402,191 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
         ).toBeInTheDocument();
       });
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("rejects cross-city Hyderabad school mismatch for Vignan Vadlamudi, detects ambiguity, and requires admin confirmation before saving", async () => {
+    const user = userEvent.setup();
+    clearRecoveryPointGeocodeCache();
+
+    try {
+      // 1. Cross-city Hyderabad result only -> must be REJECTED (never return 17.3852, 78.5289)
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation(async (url: string) => {
+          if (url.includes("vignan") && !url.includes("Guntur") && !url.includes("viewbox")) {
+            return {
+              ok: true,
+              json: async () => [
+                {
+                  place_id: 9001,
+                  name: "Vignan Jyothi High School",
+                  display_name: "Vignan Jyothi High School, Hyderabad, Telangana, India",
+                  lat: "17.3852326",
+                  lon: "78.5288541",
+                  category: "amenity",
+                  type: "school",
+                  address: { city: "Hyderabad", state: "Telangana", country: "India" },
+                },
+              ],
+            };
+          }
+          return { ok: true, json: async () => [] };
+        })
+      );
+
+      const rejectedRes = await resolveRecoveryPointLocation({
+        id: 1,
+        name: "vignan university",
+        location: "main gate , vadlmudi",
+        latitude: 0,
+        longitude: 12,
+      });
+      expect(rejectedRes.status).toBe("not_found");
+      expect(rejectedRes.latitude).toBeNull();
+      expect(rejectedRes.longitude).toBeNull();
+      expect(rejectedRes.message).toMatch(/different city|unrelated institution/i);
+
+      // 2. With locality anchor resolved (Vadlamudi -> Chebrolu, Guntur, AP), resolves Vignan Group Of Institutions (16.2315, 80.5526)
+      clearRecoveryPointGeocodeCache();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation(async (url: string) => {
+          if (url.includes("q=Vadlamudi") || url.includes("q=vadlamudi")) {
+            return {
+              ok: true,
+              json: async () => [
+                {
+                  place_id: 1001,
+                  name: "Vadlamudi",
+                  display_name: "Vadlamudi, Chebrolu, Guntur, Andhra Pradesh, 522213, India",
+                  lat: "16.2246056",
+                  lon: "80.5589246",
+                  address: {
+                    village: "Vadlamudi",
+                    county: "Chebrolu",
+                    state_district: "Guntur",
+                    state: "Andhra Pradesh",
+                    country: "India",
+                  },
+                },
+              ],
+            };
+          }
+          if (url.includes("viewbox=") || url.includes("Guntur")) {
+            return {
+              ok: true,
+              json: async () => [
+                {
+                  place_id: 249778508,
+                  name: "Vignan Group Of Institutions",
+                  display_name:
+                    "Vignan Group Of Institutions, Tenali - Narakoduru Road, Narakoduru, Chebrolu, Guntur, Andhra Pradesh, 522213, India",
+                  lat: "16.2315471",
+                  lon: "80.5526116",
+                  category: "amenity",
+                  type: "university",
+                  address: {
+                    amenity: "Vignan Group Of Institutions",
+                    county: "Chebrolu",
+                    state_district: "Guntur",
+                    state: "Andhra Pradesh",
+                    country: "India",
+                  },
+                },
+              ],
+            };
+          }
+          return { ok: true, json: async () => [] };
+        })
+      );
+
+      const resolvedGuntur = await resolveRecoveryPointLocation({
+        id: 1,
+        name: "vignan university",
+        location: "main gate , vadlmudi",
+        latitude: 0,
+        longitude: 12,
+      });
+      expect(resolvedGuntur.status).toBe("geocoded");
+      expect(resolvedGuntur.latitude).toBeCloseTo(16.2315471, 5);
+      expect(resolvedGuntur.longitude).toBeCloseTo(80.5526116, 5);
+      expect(resolvedGuntur.requiresAdminConfirmation).toBe(true);
+
+      // 3. Admin confirmation required on RecoveryPointDetailPage before updating RP #1
+      sessionStorage.setItem(
+        "findit_user",
+        JSON.stringify({
+          id: 1,
+          full_name: "Admin Coordinator",
+          email: "admin@example.com",
+          role: "admin",
+          is_active: true,
+          created_at: "2026-12-27T08:00:00Z",
+        })
+      );
+
+      const legacyRp1 = {
+        id: 1,
+        name: "vignan university",
+        description: null,
+        location: "main gate , vadlmudi",
+        landmark: "beside bishmallah",
+        latitude: 0.0,
+        longitude: 12.0,
+        qr_code_path: null,
+        qr_destination_url: "https://20.204.225.166.nip.io/recovery-points/1",
+        is_active: true,
+        is_synthetic_demo: true,
+        created_at: "2026-12-28T07:28:18Z",
+      };
+      vi.mocked(recoveryPointService.getById).mockResolvedValueOnce(legacyRp1);
+      vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValueOnce([]);
+      vi.mocked(recoveryPointService.update).mockResolvedValueOnce({
+        ...legacyRp1,
+        latitude: 16.231547,
+        longitude: 80.552612,
+      });
+
+      render(
+        <MemoryRouter initialEntries={["/recovery-points/1"]}>
+          <AuthProvider>
+            <Routes>
+              <Route path="/recovery-points/:pointId" element={<RecoveryPointDetailPage />} />
+            </Routes>
+          </AuthProvider>
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: /Edit Location/i })).toBeInTheDocument();
+        expect(screen.getAllByText(/16\.2315, 80\.5526/i).length).toBeGreaterThanOrEqual(1);
+      });
+
+      await user.click(screen.getByRole("button", { name: /Edit Location/i }));
+      const saveBtn = screen.getByRole("button", { name: /Save Location/i });
+      // Must NOT allow saving unconfirmed auto-geocoded coordinates
+      expect(saveBtn).toBeDisabled();
+      expect(recoveryPointService.update).not.toHaveBeenCalled();
+
+      await user.click(
+        screen.getByLabelText(/I confirm that the selected address and map pin accurately match/i)
+      );
+      expect(saveBtn).toBeEnabled();
+      await user.click(saveBtn);
+
+      await waitFor(() => {
+        expect(recoveryPointService.update).toHaveBeenCalledWith(1, {
+          name: "vignan university",
+          location: "main gate , vadlmudi",
+          landmark: "beside bishmallah",
+          latitude: 16.231547,
+          longitude: 80.552612,
+        });
+      });
+    } finally {
+      sessionStorage.clear();
       vi.unstubAllGlobals();
     }
   });

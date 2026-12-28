@@ -8,6 +8,7 @@ export interface NominatimRawResult {
   display_name?: string;
   lat?: string | number;
   lon?: string | number;
+  category?: string;
   type?: string;
   address?: Record<string, string | undefined>;
 }
@@ -19,6 +20,13 @@ export interface LocationSuggestion {
   fullLabel: string;
   latitude: number;
   longitude: number;
+  osmCategory?: string;
+  osmType?: string;
+  city?: string;
+  district?: string;
+  county?: string;
+  state?: string;
+  country?: string;
 }
 
 const MIN_QUERY_LENGTH = 3;
@@ -86,6 +94,13 @@ export function formatNominatimSuggestion(
     fullLabel,
     latitude: coordCheck.latitude,
     longitude: coordCheck.longitude,
+    osmCategory: raw.category,
+    osmType: raw.type,
+    city: raw.address?.city || raw.address?.town || raw.address?.village,
+    district: raw.address?.state_district,
+    county: raw.address?.county,
+    state: raw.address?.state,
+    country: raw.address?.country,
   };
 }
 

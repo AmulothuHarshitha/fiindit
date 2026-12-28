@@ -41,11 +41,16 @@ export interface RecoveryPointGeocodeTarget {
 }
 
 export interface RecoveryPointGeocodeResolution {
-  status: "saved" | "geocoded" | "not_found" | "error";
+  status: "saved" | "geocoded" | "ambiguous" | "not_found" | "error";
   latitude: number | null;
   longitude: number | null;
   placeName?: string;
   address?: string;
+  osmCategory?: string;
+  osmType?: string;
+  localityLabel?: string;
+  candidates?: LocationSuggestion[];
+  requiresAdminConfirmation?: boolean;
   message?: string;
 }
 
@@ -64,29 +69,244 @@ function cleanRecoveryQueryText(raw?: string | null): string {
     .trim();
 }
 
+function expandLocalityTypos(text: string): string {
+  return text
+    .replace(/\bvadlmudi\b/gi, "Vadlamudi")
+    .replace(/\bvijyawada\b|\bvijaywada\b/gi, "Vijayawada")
+    .replace(/\bgunturu\b/gi, "Guntur");
+}
+
+function haversineDistanceKm(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const rad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * rad;
+  const dLon = (lon2 - lon1) * rad;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+const GENERIC_DESK_WORDS = new Set([
+  "main",
+  "gate",
+  "back",
+  "front",
+  "side",
+  "near",
+  "beside",
+  "opposite",
+  "opp",
+  "behind",
+  "security",
+  "cabin",
+  "desk",
+  "booth",
+  "counter",
+  "helpdesk",
+  "enquiry",
+  "entrance",
+  "lobby",
+  "office",
+  "road",
+  "street",
+  "and",
+  "the",
+]);
+
+function extractLocalityTerms(cleanLoc: string): string[] {
+  const corrected = expandLocalityTypos(cleanLoc);
+  const rawTokens = `${cleanLoc} ${corrected}`
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !GENERIC_DESK_WORDS.has(t));
+  return Array.from(new Set(rawTokens));
+}
+
+function extractLocalityQueryPhrase(cleanLoc: string): string {
+  const corrected = expandLocalityTypos(cleanLoc);
+  const parts = corrected
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const nonGateParts = parts.filter((part) => {
+    const tokens = part
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean);
+    return tokens.some((t) => !GENERIC_DESK_WORDS.has(t));
+  });
+  if (nonGateParts.length > 0) {
+    return nonGateParts.join(", ");
+  }
+  const fallbackTokens = corrected
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !GENERIC_DESK_WORDS.has(t.toLowerCase()));
+  return fallbackTokens.join(" ");
+}
+
+function hasTextMatchForToken(haystack: string, token: string): boolean {
+  if (haystack.includes(token)) return true;
+  if (token.length >= 5 && haystack.includes(token.slice(0, 4))) return true;
+  return false;
+}
+
+function isInstitutionConflict(requestedName: string, cand: LocationSuggestion): boolean {
+  const reqLow = requestedName.toLowerCase();
+  const candHay = `${cand.placeName} ${cand.osmType || ""}`.toLowerCase();
+  const asksHigherEd =
+    reqLow.includes("university") ||
+    reqLow.includes("college") ||
+    reqLow.includes("institute");
+  if (
+    asksHigherEd &&
+    (candHay.includes("high school") ||
+      candHay.includes("primary school") ||
+      candHay.includes("elementary school") ||
+      candHay.includes("kindergarten"))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isCandidateLocationConsistent(
+  cand: LocationSuggestion,
+  cleanName: string,
+  localityTerms: string[],
+  anchor: LocationSuggestion | null
+): boolean {
+  if (isInstitutionConflict(cleanName, cand)) {
+    return false;
+  }
+
+  const candHay = `${cand.placeName} ${cand.address} ${cand.fullLabel} ${cand.city || ""} ${
+    cand.district || ""
+  } ${cand.county || ""} ${cand.state || ""}`.toLowerCase();
+
+  if (anchor) {
+    const distKm = haversineDistanceKm(
+      cand.latitude,
+      cand.longitude,
+      anchor.latitude,
+      anchor.longitude
+    );
+    if (distKm > 35) {
+      return false;
+    }
+    if (
+      anchor.state &&
+      cand.state &&
+      anchor.state.toLowerCase() !== cand.state.toLowerCase()
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  // No separate locality anchor resolved: still enforce locality terms when saved address specified a town/city
+  if (localityTerms.length > 0) {
+    const matchesAnyLocality = localityTerms.some((tok) =>
+      hasTextMatchForToken(candHay, tok)
+    );
+    if (!matchesAnyLocality) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function scoreCandidateRelevance(
   cand: LocationSuggestion,
-  tokens: string[]
+  nameTokens: string[],
+  localityTerms: string[],
+  anchor: LocationSuggestion | null
 ): number {
   const hay = `${cand.placeName} ${cand.address} ${cand.fullLabel}`.toLowerCase();
   let score = 0;
-  for (const tok of tokens) {
-    if (hay.includes(tok)) {
+  for (const tok of nameTokens) {
+    if (hasTextMatchForToken(hay, tok)) {
       score += 2;
-    } else if (tok.length >= 5 && hay.includes(tok.slice(0, 4))) {
-      // Partial stem match for minor spelling typos (e.g., vadlmudi -> vadlamudi)
-      score += 1;
     }
   }
+  for (const locTok of localityTerms) {
+    if (hasTextMatchForToken(hay, locTok)) {
+      score += 4;
+    }
+  }
+  if (cand.osmCategory === "amenity" && cand.osmType === "university") {
+    score += 4;
+  } else if (cand.osmType === "college" || cand.osmType === "institute") {
+    score += 2;
+  }
+  if (anchor) {
+    const distKm = haversineDistanceKm(
+      cand.latitude,
+      cand.longitude,
+      anchor.latitude,
+      anchor.longitude
+    );
+    if (distKm <= 5) score += 5;
+    else if (distKm <= 20) score += 3;
+  }
   return score;
+}
+
+async function fetchNominatimSuggestions(
+  query: string,
+  signal?: AbortSignal,
+  anchor?: LocationSuggestion | null
+): Promise<{ suggestions: LocationSuggestion[]; networkError: boolean }> {
+  let url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&q=${encodeURIComponent(
+    query
+  )}`;
+  if (anchor) {
+    const padLon = 0.2;
+    const padLat = 0.2;
+    const viewbox = `${(anchor.longitude - padLon).toFixed(4)},${(
+      anchor.latitude + padLat
+    ).toFixed(4)},${(anchor.longitude + padLon).toFixed(4)},${(
+      anchor.latitude - padLat
+    ).toFixed(4)}`;
+    url += `&bounded=1&viewbox=${encodeURIComponent(viewbox)}`;
+  }
+
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: "application/json" },
+      signal,
+    });
+    if (!res.ok) {
+      return { suggestions: [], networkError: true };
+    }
+    const rawList = (await res.json()) as NominatimRawResult[];
+    if (!Array.isArray(rawList) || rawList.length === 0) {
+      return { suggestions: [], networkError: false };
+    }
+    const suggestions = rawList
+      .map(formatNominatimSuggestion)
+      .filter((item): item is LocationSuggestion => item !== null);
+    return { suggestions, networkError: false };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    return { suggestions: [], networkError: true };
+  }
 }
 
 /**
  * Resolve usable coordinates for a Recovery Point:
  * - Uses saved database coordinates immediately when valid.
- * - Only if saved coordinates are missing or invalid (e.g., 0,0 or 0,12), attempts
- *   OpenStreetMap Nominatim geocoding using the saved address and name.
- * - Never fabricates, hardcodes, or guesses fallback coordinates.
+ * - Only if saved coordinates are missing or invalid (e.g., 0,0 or 0,12), queries
+ *   OpenStreetMap Nominatim with locality anchoring and strict cross-city rejection.
+ * - Never accepts a cross-city or mismatched institution result (e.g., Hyderabad school
+ *   for a Vadlamudi university), never guesses ambiguous matches, and never saves automatically.
  */
 export async function resolveRecoveryPointLocation(
   target: RecoveryPointGeocodeTarget,
@@ -101,6 +321,7 @@ export async function resolveRecoveryPointLocation(
   }
 
   const cleanLoc = cleanRecoveryQueryText(target.location);
+  const correctedLoc = expandLocalityTypos(cleanLoc);
   const cleanName = cleanRecoveryQueryText(target.name);
   const cacheKey = `${target.id ?? "x"}|${cleanName}|${cleanLoc}|${
     target.latitude ?? "null"
@@ -111,31 +332,23 @@ export async function resolveRecoveryPointLocation(
     return cached;
   }
 
-  const candidates: string[] = [];
-  if (cleanLoc.length >= 3 && cleanName.length >= 3 && cleanLoc.toLowerCase() !== cleanName.toLowerCase()) {
-    candidates.push(`${cleanName}, ${cleanLoc}`);
-  }
-  if (cleanLoc.length >= 3) {
-    candidates.push(cleanLoc);
-  }
-  if (cleanName.length >= 3 && !candidates.includes(cleanName)) {
-    candidates.push(cleanName);
-  }
-
-  if (candidates.length === 0) {
-    const emptyRes: RecoveryPointGeocodeResolution = {
+  if (cleanLoc.length < 3 && cleanName.length < 3) {
+    return {
       status: "not_found",
       latitude: null,
       longitude: null,
+      requiresAdminConfirmation: true,
       message:
         "No valid coordinates or searchable address are stored for this recovery point.",
     };
-    return emptyRes;
   }
 
-  const relevanceTokens = Array.from(
+  const localityTerms = extractLocalityTerms(cleanLoc);
+  const localityPhrase = extractLocalityQueryPhrase(cleanLoc);
+
+  const nameTokens = Array.from(
     new Set(
-      `${cleanName} ${cleanLoc}`
+      cleanName
         .toLowerCase()
         .split(/[^a-z0-9]+/)
         .filter((t) => t.length >= 3)
@@ -143,61 +356,147 @@ export async function resolveRecoveryPointLocation(
   );
 
   let hadNetworkError = false;
+  let anchor: LocationSuggestion | null = null;
 
-  for (const query of candidates) {
-    try {
-      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&q=${encodeURIComponent(
-        query
-      )}`;
-      const res = await fetch(url, {
-        headers: { Accept: "application/json" },
-        signal,
-      });
-      if (!res.ok) {
-        hadNetworkError = true;
-        continue;
-      }
-      const rawList = (await res.json()) as NominatimRawResult[];
-      if (!Array.isArray(rawList) || rawList.length === 0) {
-        continue;
-      }
-      const validSuggestions = rawList
-        .map(formatNominatimSuggestion)
-        .filter((item): item is LocationSuggestion => item !== null);
-      if (validSuggestions.length === 0) {
-        continue;
-      }
-
-      let best = validSuggestions[0];
-      let bestScore = scoreCandidateRelevance(best, relevanceTokens);
-      for (let i = 1; i < validSuggestions.length; i += 1) {
-        const sc = scoreCandidateRelevance(validSuggestions[i], relevanceTokens);
-        if (sc > bestScore) {
-          best = validSuggestions[i];
-          bestScore = sc;
-        }
-      }
-
-      const resolved: RecoveryPointGeocodeResolution = {
-        status: "geocoded",
-        latitude: best.latitude,
-        longitude: best.longitude,
-        placeName: best.placeName,
-        address: best.fullLabel,
-        message: `Geocoded '${best.placeName}' (${best.latitude.toFixed(
-          4
-        )}, ${best.longitude.toFixed(
-          4
-        )}) via OpenStreetMap from saved recovery desk details.`,
-      };
-      recoveryPointGeocodeCache.set(cacheKey, resolved);
-      return resolved;
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        throw err;
-      }
+  // Step 1: Resolve locality anchor first (e.g. "Vadlamudi" -> Chebrolu, Guntur, Andhra Pradesh)
+  if (localityPhrase.length >= 3) {
+    const locResp = await fetchNominatimSuggestions(localityPhrase, signal);
+    if (locResp.networkError) {
       hadNetworkError = true;
+    } else if (locResp.suggestions.length > 0) {
+      anchor = locResp.suggestions[0];
     }
+  }
+
+  // Step 2: Build specific combined queries anchored to city/district/state before bare name
+  const queryPlan: Array<{ query: string; boundedAnchor: LocationSuggestion | null }> = [];
+  const pushQuery = (q: string, boundedAnchor: LocationSuggestion | null = null) => {
+    const trimmed = cleanRecoveryQueryText(q);
+    if (
+      trimmed.length >= 3 &&
+      !queryPlan.some(
+        (x) =>
+          x.query.toLowerCase() === trimmed.toLowerCase() &&
+          Boolean(x.boundedAnchor) === Boolean(boundedAnchor)
+      )
+    ) {
+      queryPlan.push({ query: trimmed, boundedAnchor });
+    }
+  };
+
+  if (cleanName && correctedLoc && correctedLoc.toLowerCase() !== cleanName.toLowerCase()) {
+    pushQuery(`${cleanName}, ${correctedLoc}`, anchor);
+    if (cleanLoc !== correctedLoc) {
+      pushQuery(`${cleanName}, ${cleanLoc}`, anchor);
+    }
+  }
+  if (cleanName && anchor) {
+    const regionParts = [anchor.district || anchor.county, anchor.state]
+      .filter(Boolean)
+      .join(", ");
+    if (regionParts) {
+      pushQuery(`${cleanName}, ${regionParts}`, anchor);
+    }
+    pushQuery(cleanName, anchor);
+  }
+  if (cleanName) {
+    pushQuery(cleanName, null);
+  }
+  if (correctedLoc && !anchor) {
+    pushQuery(correctedLoc, null);
+  }
+
+  const verifiedPool: LocationSuggestion[] = [];
+  const seenKeys = new Set<string>();
+  let rejectedCrossCity = false;
+
+  for (const step of queryPlan) {
+    const { suggestions, networkError } = await fetchNominatimSuggestions(
+      step.query,
+      signal,
+      step.boundedAnchor
+    );
+    if (networkError) {
+      hadNetworkError = true;
+      continue;
+    }
+    for (const cand of suggestions) {
+      if (!isCandidateLocationConsistent(cand, cleanName, localityTerms, anchor)) {
+        rejectedCrossCity = true;
+        continue;
+      }
+      const key = `${cand.latitude.toFixed(4)},${cand.longitude.toFixed(4)}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        verifiedPool.push(cand);
+      }
+    }
+    if (verifiedPool.length > 0 && step.boundedAnchor !== null) {
+      break;
+    }
+  }
+
+  if (verifiedPool.length > 0) {
+    const scored = verifiedPool
+      .map((cand) => ({
+        cand,
+        score: scoreCandidateRelevance(cand, nameTokens, localityTerms, anchor),
+      }))
+      .sort((a, b) => b.score - a.score);
+
+    const best = scored[0];
+    const second = scored[1];
+    const isAmbiguous = Boolean(
+      second &&
+        second.score >= best.score - 1 &&
+        haversineDistanceKm(
+          best.cand.latitude,
+          best.cand.longitude,
+          second.cand.latitude,
+          second.cand.longitude
+        ) > 1.5
+    );
+
+    if (isAmbiguous) {
+      const ambigRes: RecoveryPointGeocodeResolution = {
+        status: "ambiguous",
+        latitude: null,
+        longitude: null,
+        candidates: scored.slice(0, 5).map((s) => s.cand),
+        requiresAdminConfirmation: true,
+        localityLabel:
+          anchor?.district || anchor?.city || anchor?.placeName || localityPhrase || undefined,
+        message:
+          "OpenStreetMap returned multiple distinct candidates in this area. An administrator must review and confirm the exact location on the map before saving.",
+      };
+      recoveryPointGeocodeCache.set(cacheKey, ambigRes);
+      return ambigRes;
+    }
+
+    const chosen = best.cand;
+    const localityDesc = [chosen.county, chosen.district || chosen.city, chosen.state]
+      .filter(Boolean)
+      .join(", ");
+
+    const resolved: RecoveryPointGeocodeResolution = {
+      status: "geocoded",
+      latitude: chosen.latitude,
+      longitude: chosen.longitude,
+      placeName: chosen.placeName,
+      address: chosen.fullLabel,
+      osmCategory: chosen.osmCategory,
+      osmType: chosen.osmType,
+      localityLabel: localityDesc || undefined,
+      candidates: scored.slice(0, 5).map((s) => s.cand),
+      requiresAdminConfirmation: true,
+      message: `Verified candidate '${chosen.placeName}' (${chosen.latitude.toFixed(
+        4
+      )}, ${chosen.longitude.toFixed(
+        4
+      )}) via OpenStreetMap (${localityDesc || chosen.fullLabel}). Admin confirmation required before saving.`,
+    };
+    recoveryPointGeocodeCache.set(cacheKey, resolved);
+    return resolved;
   }
 
   const finalRes: RecoveryPointGeocodeResolution = hadNetworkError
@@ -205,15 +504,18 @@ export async function resolveRecoveryPointLocation(
         status: "error",
         latitude: null,
         longitude: null,
+        requiresAdminConfirmation: true,
         message:
-          "Unable to resolve location via OpenStreetMap geocoding right now. An administrator can edit and save the coordinates directly.",
+          "Unable to resolve location via OpenStreetMap geocoding right now. An administrator can edit and confirm the coordinates manually on the map.",
       }
     : {
         status: "not_found",
         latitude: null,
         longitude: null,
-        message:
-          "No matching location was returned by OpenStreetMap geocoding for the saved address/name. An administrator should update the recovery point location.",
+        requiresAdminConfirmation: true,
+        message: rejectedCrossCity
+          ? "OpenStreetMap only returned results in a different city or unrelated institution, which were rejected. Use Edit Location to search or place the pin manually on the map."
+          : "No matching location was returned by OpenStreetMap geocoding for the saved address/name. An administrator must update and confirm the recovery point location.",
       };
   if (!hadNetworkError) {
     recoveryPointGeocodeCache.set(cacheKey, finalRes);

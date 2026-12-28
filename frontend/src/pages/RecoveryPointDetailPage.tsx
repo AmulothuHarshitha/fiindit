@@ -50,6 +50,7 @@ export const RecoveryPointDetailPage: React.FC = () => {
   const [editNotice, setEditNotice] = useState<{ text: string; key: number } | null>(
     null
   );
+  const [adminConfirmedLocation, setAdminConfirmedLocation] = useState(false);
   const [savingLocation, setSavingLocation] = useState(false);
 
   const { loading: geocodingLoading, resolution: coordResolution } =
@@ -132,6 +133,7 @@ export const RecoveryPointDetailPage: React.FC = () => {
     if (hasSaved) {
       setEditLat(String(point.latitude));
       setEditLon(String(point.longitude));
+      setAdminConfirmedLocation(true);
       setEditNotice(null);
     } else if (
       coordResolution?.status === "geocoded" &&
@@ -140,15 +142,19 @@ export const RecoveryPointDetailPage: React.FC = () => {
     ) {
       setEditLat(coordResolution.latitude.toFixed(6));
       setEditLon(coordResolution.longitude.toFixed(6));
+      setAdminConfirmedLocation(false);
       setEditNotice({
-        text: `Pre-filled OpenStreetMap geocoded suggestion (${coordResolution.latitude.toFixed(
+        text: `Candidate from OpenStreetMap (${coordResolution.placeName || point.name}: ${coordResolution.latitude.toFixed(
           4
-        )}, ${coordResolution.longitude.toFixed(4)}). Review and click Save Location to persist.`,
+        )}, ${coordResolution.longitude.toFixed(
+          4
+        )}). Inspect the map pin and confirm before saving.`,
         key: 1,
       });
     } else {
       setEditLat("");
       setEditLon("");
+      setAdminConfirmedLocation(false);
       setEditNotice(null);
     }
     setEditingLocation(true);
@@ -162,8 +168,22 @@ export const RecoveryPointDetailPage: React.FC = () => {
     setEditLocation(suggestion.fullLabel);
     setEditLat(latStr);
     setEditLon(lonStr);
+    setAdminConfirmedLocation(true);
     setEditNotice((prev) => ({
       text: `Selected '${suggestion.placeName}' (${latStr}, ${lonStr}). Click Save Location to persist.`,
+      key: (prev?.key ?? 0) + 1,
+    }));
+  };
+
+  const handleSelectAmbiguousCandidate = (suggestion: LocationSuggestion) => {
+    const latStr = suggestion.latitude.toFixed(6);
+    const lonStr = suggestion.longitude.toFixed(6);
+    setEditLocation(suggestion.fullLabel);
+    setEditLat(latStr);
+    setEditLon(lonStr);
+    setAdminConfirmedLocation(false);
+    setEditNotice((prev) => ({
+      text: `Previewing candidate '${suggestion.placeName}' (${latStr}, ${lonStr}). Verify the map pin and confirm before saving.`,
       key: (prev?.key ?? 0) + 1,
     }));
   };
@@ -175,6 +195,10 @@ export const RecoveryPointDetailPage: React.FC = () => {
     const coordCheck = validateRecoveryPointCoordinates(editLat, editLon);
     if (!coordCheck.valid || coordCheck.latitude === undefined || coordCheck.longitude === undefined) {
       setError(coordCheck.error || "Enter valid recovery point coordinates.");
+      return;
+    }
+    if (!adminConfirmedLocation) {
+      setError("Confirm the map marker and verified coordinates before saving.");
       return;
     }
 
@@ -432,8 +456,32 @@ export const RecoveryPointDetailPage: React.FC = () => {
             onCoordinatesChange={(latVal, lonVal) => {
               setEditLat(latVal);
               setEditLon(lonVal);
+              setAdminConfirmedLocation(true);
             }}
           />
+          {coordResolution?.candidates &&
+            coordResolution.candidates.length > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs space-y-2">
+                <p className="font-bold text-amber-900">
+                  OpenStreetMap Candidates (Select to preview on map):
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {coordResolution.candidates.map((cand) => (
+                    <button
+                      key={cand.id}
+                      type="button"
+                      onClick={() => handleSelectAmbiguousCandidate(cand)}
+                      className="rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-left text-[11px] font-medium text-[#141236] hover:bg-amber-100"
+                    >
+                      <span className="font-semibold">{cand.placeName}</span>{" "}
+                      <span className="text-slate-500">
+                        ({cand.latitude.toFixed(4)}, {cand.longitude.toFixed(4)})
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           <input
             type="text"
             aria-label="Recovery point landmark"
@@ -442,8 +490,24 @@ export const RecoveryPointDetailPage: React.FC = () => {
             value={editLandmark}
             onChange={(e) => setEditLandmark(e.target.value)}
           />
+          <label className="flex items-start gap-2 rounded-lg border border-violet-200 bg-violet-50/60 p-3 text-xs text-[#141236]">
+            <input
+              type="checkbox"
+              checked={adminConfirmedLocation}
+              onChange={(e) => setAdminConfirmedLocation(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              I confirm that the selected address and map pin accurately match this physical
+              recovery point.
+            </span>
+          </label>
           <div className="flex flex-wrap gap-2">
-            <button type="submit" disabled={savingLocation} className="btn-primary text-xs">
+            <button
+              type="submit"
+              disabled={savingLocation || !adminConfirmedLocation}
+              className="btn-primary text-xs"
+            >
               {savingLocation ? "Saving..." : "Save Location"}
             </button>
             <button
@@ -557,7 +621,8 @@ export const RecoveryPointDetailPage: React.FC = () => {
 
         {!geocodingLoading &&
           !hasSavedValidCoords &&
-          (coordResolution?.status === "not_found" ||
+          (coordResolution?.status === "ambiguous" ||
+            coordResolution?.status === "not_found" ||
             coordResolution?.status === "error") && (
             <AlertBanner
               variant="warning"
