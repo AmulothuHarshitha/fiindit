@@ -131,8 +131,6 @@ export const RecoveryPointsPage: React.FC = () => {
         setSelectedPointId(
           chosen.selected_recovery_point
             ? String(chosen.selected_recovery_point.id)
-            : pts[0]
-            ? String(pts[0].id)
             : ""
         );
         setScheduledInput(toLocalDateTimeInput(chosen.scheduled_handover_at));
@@ -212,13 +210,35 @@ export const RecoveryPointsPage: React.FC = () => {
 
   const resolvedPointsMap = useResolvedRecoveryPointsMap(recoveryPointsToResolve);
 
+  const eligiblePoints = React.useMemo(
+    () =>
+      points.filter(
+        (pt) =>
+          pt.is_active &&
+          pt.has_valid_coordinates !== false &&
+          isValidCoordinatePoint(pt.latitude, pt.longitude)
+      ),
+    [points]
+  );
+
+  const unavailablePoints = React.useMemo(
+    () =>
+      points.filter(
+        (pt) =>
+          !pt.is_active ||
+          pt.has_valid_coordinates === false ||
+          !isValidCoordinatePoint(pt.latitude, pt.longitude)
+      ),
+    [points]
+  );
+
   const handleMatchSwitch = (newMatchId: number) => {
     setActiveMatchId(newMatchId);
     const ctx = handovers.find((h) => h.match_id === newMatchId);
     if (ctx?.selected_recovery_point) {
       setSelectedPointId(String(ctx.selected_recovery_point.id));
-    } else if (points[0]) {
-      setSelectedPointId(String(points[0].id));
+    } else {
+      setSelectedPointId("");
     }
     setScheduledInput(toLocalDateTimeInput(ctx?.scheduled_handover_at));
   };
@@ -227,7 +247,20 @@ export const RecoveryPointsPage: React.FC = () => {
     if (!activeHandover || savingSelection) return;
     const rpId = pointIdToUse ?? Number(selectedPointId);
     if (!rpId) {
-      setError("Please select a recovery point first.");
+      setError("Please select an eligible recovery point first.");
+      return;
+    }
+    const targetPoint = points.find((pt) => pt.id === rpId);
+    if (
+      targetPoint &&
+      (!targetPoint.is_active ||
+        targetPoint.has_valid_coordinates === false ||
+        !isValidCoordinatePoint(targetPoint.latitude, targetPoint.longitude))
+    ) {
+      setError(
+        targetPoint.unavailable_reason ||
+          `Recovery point '${targetPoint.name}' cannot be selected because its saved coordinates are missing or invalid. An administrator must edit its location first.`
+      );
       return;
     }
     setSavingSelection(true);
@@ -733,47 +766,196 @@ export const RecoveryPointsPage: React.FC = () => {
             </div>
           </div>
 
-          {points.length > 0 && (
-            <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-[#FAF9FE] p-3.5">
-              <div className="flex-1 min-w-[220px]">
+          <div className="space-y-4 rounded-xl border border-slate-200 bg-[#FAF9FE] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
                 <label
                   htmlFor="handover-point-select"
-                  className="mb-1 block text-xs font-semibold text-[#141236]"
+                  className="block text-sm font-bold text-[#141236]"
                 >
                   Choose Safe Handover Point for Match #{activeHandover.match_id}
                 </label>
-                <select
-                  id="handover-point-select"
-                  value={selectedPointId}
-                  onChange={(e) => setSelectedPointId(e.target.value)}
-                  className="input-field text-xs"
-                >
-                  {points.map((pt) => (
-                    <option key={pt.id} value={pt.id}>
-                      {pt.name} — {pt.location} ({pt.latitude.toFixed(4)},{" "}
-                      {pt.longitude.toFixed(4)})
-                    </option>
-                  ))}
-                </select>
+                <p className="text-xs text-slate-600">
+                  {activeHandover.handover_completed
+                    ? `Handover for Match #${activeHandover.match_id} is already completed.`
+                    : activeHandover.match_status === "verified" ||
+                      activeHandover.match_status === "manual_approved"
+                    ? `Match #${activeHandover.match_id} is ownership-verified. Select an active Recovery Point with valid coordinates below to coordinate handover.`
+                    : `Match #${activeHandover.match_id} (${activeHandover.match_status}) is eligible to propose and mutually agree on a handover point; final physical handover confirmation unlocks after ownership verification.`}
+                </p>
               </div>
-              <button
-                type="button"
-                disabled={savingSelection || !selectedPointId}
-                onClick={() => handleSelectHandoverPoint()}
-                className="btn-secondary text-xs"
-              >
-                <Handshake className="h-4 w-4" />
-                {savingSelection
-                  ? "Saving..."
-                  : activeHandover.selected_recovery_point &&
-                    !activeHandover.mutually_agreed &&
-                    activeHandover.proposed_by_role &&
-                    activeHandover.proposed_by_role !== activeHandover.user_role
-                  ? "Propose Different Handover Point"
-                  : "Propose / Select Handover Point"}
-              </button>
+              <span className="rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 border border-slate-200">
+                {eligiblePoints.length} Eligible Point
+                {eligiblePoints.length === 1 ? "" : "s"}
+              </span>
             </div>
-          )}
+
+            {eligiblePoints.length > 0 ? (
+              <>
+                <div className="grid gap-3 md:grid-cols-2">
+                  {eligiblePoints.map((pt) => {
+                    const isPicked = selectedPointId === String(pt.id);
+                    const isCurrentlyProposed =
+                      activeHandover.selected_recovery_point?.id === pt.id;
+                    return (
+                      <div
+                        key={pt.id}
+                        data-testid={`selectable-recovery-point-${pt.id}`}
+                        className={`rounded-xl border bg-white p-3.5 space-y-2.5 transition ${
+                          isPicked
+                            ? "border-[#6D28D9] ring-2 ring-[#6D28D9]/25"
+                            : "border-slate-200"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-[#141236]">{pt.name}</p>
+                            <p className="text-xs text-slate-600">{pt.location}</p>
+                            {pt.landmark && (
+                              <p className="text-[11px] text-slate-500">
+                                Landmark: {pt.landmark}
+                              </p>
+                            )}
+                            <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                              {pt.latitude.toFixed(4)}, {pt.longitude.toFixed(4)}
+                            </p>
+                          </div>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            {isCurrentlyProposed && (
+                              <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                CURRENT PROPOSAL
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPointId(String(pt.id))}
+                              className={
+                                isPicked
+                                  ? "btn-primary px-3 py-1 text-xs"
+                                  : "btn-secondary px-3 py-1 text-xs"
+                              }
+                            >
+                              {isPicked ? "Selected" : "Select Point"}
+                            </button>
+                          </div>
+                        </div>
+
+                        <LocationMap
+                          mapTestId={`handover-point-preview-map-${pt.id}`}
+                          enableLostToFoundRoute={false}
+                          heightClass="h-32"
+                          points={[
+                            {
+                              label: pt.name,
+                              locationName: pt.location,
+                              latitude: pt.latitude,
+                              longitude: pt.longitude,
+                              role: "recovery",
+                              isApproximate: false,
+                            },
+                          ]}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-end gap-3 pt-1">
+                  <div className="flex-1 min-w-[220px]">
+                    <select
+                      id="handover-point-select"
+                      aria-label={`Choose Safe Handover Point for Match #${activeHandover.match_id}`}
+                      value={selectedPointId}
+                      onChange={(e) => setSelectedPointId(e.target.value)}
+                      className="input-field bg-white text-xs"
+                    >
+                      <option value="">
+                        -- Choose a Recovery Point with valid coordinates --
+                      </option>
+                      {eligiblePoints.map((pt) => (
+                        <option key={pt.id} value={pt.id}>
+                          {pt.name} — {pt.location} ({pt.latitude.toFixed(4)},{" "}
+                          {pt.longitude.toFixed(4)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={
+                      savingSelection ||
+                      !selectedPointId ||
+                      activeHandover.handover_completed
+                    }
+                    onClick={() => handleSelectHandoverPoint()}
+                    className="btn-primary text-xs"
+                  >
+                    <Handshake className="h-4 w-4" />
+                    {savingSelection
+                      ? "Saving..."
+                      : activeHandover.selected_recovery_point &&
+                        !activeHandover.mutually_agreed &&
+                        activeHandover.proposed_by_role &&
+                        activeHandover.proposed_by_role !== activeHandover.user_role
+                      ? "Propose Different Handover Point"
+                      : "Propose / Select Handover Point"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <AlertBanner
+                variant="warning"
+                message={`No active Recovery Points with valid saved coordinates are currently available for Match #${activeHandover.match_id}. Invalid or default coordinates (such as 0, 0 or 0, 12) cannot be selected until an administrator saves valid coordinates.`}
+              />
+            )}
+
+            {unavailablePoints.length > 0 && (
+              <div className="space-y-2 border-t border-slate-200 pt-3">
+                <p className="text-xs font-bold text-amber-900">
+                  Unavailable Recovery Points ({unavailablePoints.length})
+                </p>
+                <div className="space-y-2">
+                  {unavailablePoints.map((pt) => {
+                    const reason =
+                      pt.unavailable_reason ||
+                      (!pt.is_active
+                        ? "Marked inactive by an administrator."
+                        : `Invalid saved coordinates (${pt.latitude.toFixed(
+                            4
+                          )}, ${pt.longitude.toFixed(
+                            4
+                          )}). Coordinates like (0, 0) or (0, 12) are excluded until an administrator updates them via Edit Location.`);
+                    return (
+                      <div
+                        key={pt.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs"
+                      >
+                        <div className="space-y-0.5">
+                          <p className="font-semibold text-[#141236]">
+                            {pt.name}{" "}
+                            <span className="font-normal text-slate-600">
+                              — {pt.location}
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-amber-900">{reason}</p>
+                        </div>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => startEditPoint(pt)}
+                            className="btn-secondary shrink-0 px-3 py-1 text-xs"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            Edit Location
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
 
           {activeHandover.selected_recovery_point && (
             <div className="space-y-3 rounded-xl border border-slate-200 bg-[#FAF9FE] p-3.5">
@@ -1095,17 +1277,26 @@ export const RecoveryPointsPage: React.FC = () => {
                         Download QR
                       </button>
                     )}
-                    {activeHandover && !isSelectedForActive && (
-                      <button
-                        type="button"
-                        disabled={savingSelection}
-                        onClick={() => handleSelectHandoverPoint(pt.id)}
-                        className="btn-secondary w-full text-xs"
-                      >
-                        <Handshake className="h-3.5 w-3.5" />
-                        Use for Match #{activeHandover.match_id}
-                      </button>
-                    )}
+                    {activeHandover &&
+                      !isSelectedForActive &&
+                      (pt.is_active &&
+                      pt.has_valid_coordinates !== false &&
+                      isValidCoordinatePoint(pt.latitude, pt.longitude) ? (
+                        <button
+                          type="button"
+                          disabled={savingSelection}
+                          onClick={() => handleSelectHandoverPoint(pt.id)}
+                          className="btn-secondary w-full text-xs"
+                        >
+                          <Handshake className="h-3.5 w-3.5" />
+                          Use for Match #{activeHandover.match_id}
+                        </button>
+                      ) : (
+                        <p className="w-full rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-900">
+                          {pt.unavailable_reason ||
+                            "Unavailable for Match Handover: invalid saved coordinates."}
+                        </p>
+                      ))}
                     {isAdmin && (
                       <>
                         <button

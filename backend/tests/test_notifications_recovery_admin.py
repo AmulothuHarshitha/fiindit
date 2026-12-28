@@ -1148,3 +1148,97 @@ def test_seed_demo_recovery_points_excludes_guntur_and_preserves_vignan_and_vija
         "Vignan Campus Security Gate (DEMO DATA)",
         "Vijayawada PNBS Lost & Found Desk (DEMO DATA)",
     ]
+
+
+def test_recovery_point_eligibility_flags_for_invalid_coords_and_suggested_match_selection(
+    client: TestClient, db_session, admin_user
+) -> None:
+    from app.models.recovery_point import RecoveryPoint
+    from backend.tests.conftest import make_png_bytes
+
+    owner_h, _ = register_and_login(client, "Match4 Owner", "m4_owner@example.com")
+    finder_h, _ = register_and_login(client, "Match4 Finder", "m4_finder@example.com")
+    outsider_h, _ = register_and_login(client, "Match4 Outsider", "m4_outsider@example.com")
+    admin_h = {
+        "Authorization": f"Bearer {client.post('/api/v1/auth/login', json={'email': 'admin@example.com', 'password': 'AdminPass123!'}).json()['access_token']}"
+    }
+
+    # Legacy invalid-coordinate point (0.0, 12.0) alongside valid active point
+    legacy_invalid = RecoveryPoint(
+        name="Legacy Zero Coords Gate",
+        location="main gate , vadlmudi",
+        latitude=0.0,
+        longitude=12.0,
+        is_active=True,
+        is_synthetic_demo=True,
+    )
+    db_session.add(legacy_invalid)
+    db_session.commit()
+    db_session.refresh(legacy_invalid)
+
+    valid_rp = client.post(
+        "/api/v1/recovery-points",
+        headers=admin_h,
+        json={
+            "name": "Vijayawada Bus Stand Desk",
+            "location": "PNBS Main Terminal, Vijayawada",
+            "latitude": 16.5089,
+            "longitude": 80.6156,
+            "is_synthetic_demo": False,
+        },
+    ).json()
+
+    listed = client.get("/api/v1/recovery-points", headers=owner_h).json()
+    by_id = {p["id"]: p for p in listed}
+    assert by_id[legacy_invalid.id]["has_valid_coordinates"] is False
+    assert by_id[legacy_invalid.id]["selection_status"] == "invalid_coordinates"
+    assert "0, 12" in (by_id[legacy_invalid.id]["unavailable_reason"] or "")
+    assert by_id[valid_rp["id"]]["has_valid_coordinates"] is True
+    assert by_id[valid_rp["id"]]["selection_status"] == "eligible"
+    assert by_id[valid_rp["id"]]["unavailable_reason"] is None
+
+    # Create a suggested match between owner and finder
+    img = make_png_bytes((30, 30, 35), accent_rgb=(210, 40, 40))
+    lost = client.post(
+        "/api/v1/items/lost",
+        headers=owner_h,
+        data={"item_name": "Bag", "category": "bag", "description": "Black laptop bag"},
+        files={"image": ("l.png", img, "image/png")},
+    ).json()
+    client.post(
+        "/api/v1/items/found",
+        headers=finder_h,
+        data={"item_name": "Bag", "category": "bag", "description": "Black laptop bag"},
+        files={"image": ("f.png", img, "image/png")},
+    )
+    match_id = client.post(f"/api/v1/matching/search/{lost['id']}", headers=owner_h).json()[
+        "matches"
+    ][0]["match_id"]
+
+    # Third party blocked
+    assert (
+        client.post(
+            f"/api/v1/recovery-points/matches/{match_id}/select",
+            headers=outsider_h,
+            json={"recovery_point_id": valid_rp["id"]},
+        ).status_code
+        == 403
+    )
+
+    # Owner proposes eligible point -> Finder confirms -> mutual agreement succeeds
+    prop = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/select",
+        headers=owner_h,
+        json={"recovery_point_id": valid_rp["id"]},
+    )
+    assert prop.status_code == 200
+    assert prop.json()["owner_agreed"] is True
+    assert prop.json()["mutually_agreed"] is False
+
+    conf = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/select",
+        headers=finder_h,
+        json={"recovery_point_id": valid_rp["id"]},
+    )
+    assert conf.status_code == 200
+    assert conf.json()["mutually_agreed"] is True

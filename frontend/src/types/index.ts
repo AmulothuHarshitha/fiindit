@@ -455,6 +455,9 @@ export interface RecoveryPoint {
   qr_destination_url?: string | null;
   is_active: boolean;
   is_synthetic_demo: boolean;
+  has_valid_coordinates?: boolean;
+  selection_status?: string;
+  unavailable_reason?: string | null;
   created_at: string;
 }
 

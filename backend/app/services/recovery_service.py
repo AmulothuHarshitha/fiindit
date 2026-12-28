@@ -152,11 +152,40 @@ def _round_optional(val: Optional[float], decimals: int = 3) -> Optional[float]:
     return round(val, decimals) if val is not None else None
 
 
+def _has_valid_saved_coordinates(
+    latitude: Optional[float], longitude: Optional[float]
+) -> bool:
+    if latitude is None or longitude is None:
+        return False
+    if not (math.isfinite(latitude) and math.isfinite(longitude)):
+        return False
+    if not (-90.0 <= latitude <= 90.0 and -180.0 <= longitude <= 180.0):
+        return False
+    if latitude == 0.0 or longitude == 0.0:
+        return False
+    return True
+
+
 def to_recovery_point_response(
     point: RecoveryPoint, settings: Settings
 ) -> RecoveryPointResponse:
     res = RecoveryPointResponse.model_validate(point)
     res.qr_destination_url = build_qr_destination_url(point.id, settings)
+    coords_valid = _has_valid_saved_coordinates(point.latitude, point.longitude)
+    res.has_valid_coordinates = coords_valid
+    if not point.is_active:
+        res.selection_status = "inactive"
+        res.unavailable_reason = "This recovery point is currently marked inactive."
+    elif not coords_valid:
+        res.selection_status = "invalid_coordinates"
+        res.unavailable_reason = (
+            f"Invalid saved coordinates ({point.latitude:g}, {point.longitude:g}). "
+            "Accidental defaults like (0, 0) or (0, 12) must be corrected by an administrator "
+            "before participants can select this handover point."
+        )
+    else:
+        res.selection_status = "eligible"
+        res.unavailable_reason = None
     return res
 
 

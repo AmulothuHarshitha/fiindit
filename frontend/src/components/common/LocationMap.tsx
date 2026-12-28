@@ -38,6 +38,7 @@ interface LocationMapProps {
   heightClass?: string;
   routes?: MapRouteRequest[];
   enableLostToFoundRoute?: boolean;
+  mapTestId?: string;
 }
 
 function buildMarkerIcon(role: "lost" | "found" | "recovery"): L.DivIcon {
@@ -59,6 +60,7 @@ export const LocationMap: React.FC<LocationMapProps> = ({
   heightClass = "h-64 sm:h-80",
   routes = [],
   enableLostToFoundRoute = true,
+  mapTestId = "location-map-container",
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -311,7 +313,7 @@ export const LocationMap: React.FC<LocationMapProps> = ({
       {/* Interactive Responsive Map Container */}
       <div
         ref={containerRef}
-        data-testid="location-map-container"
+        data-testid={mapTestId}
         className={`w-full overflow-hidden rounded-xl border border-slate-200 ${heightClass}`}
       />
 

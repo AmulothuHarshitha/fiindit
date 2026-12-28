@@ -79,6 +79,9 @@ class RecoveryPointResponse(BaseModel):
     qr_destination_url: Optional[str] = None
     is_active: bool
     is_synthetic_demo: bool
+    has_valid_coordinates: bool = True
+    selection_status: str = "eligible"
+    unavailable_reason: Optional[str] = None
     created_at: datetime
 
 

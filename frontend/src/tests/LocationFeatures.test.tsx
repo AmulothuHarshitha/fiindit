@@ -2013,4 +2013,170 @@ describe("Location-Aware Lost & Found Frontend Features", () => {
       markerSpy.mockRestore();
     }
   });
+
+  it("displays eligible Recovery Points with map previews for Match #4, explains unavailable (0,12) point, never silently selects default, and submits explicit selection", async () => {
+    const user = userEvent.setup();
+    clearRouteCache();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, json: async () => [] })
+    );
+
+    const invalidPoint = {
+      id: 1,
+      name: "vignan university",
+      location: "main gate , vadlmudi",
+      landmark: "beside bishmallah",
+      latitude: 0.0,
+      longitude: 12.0,
+      is_active: true,
+      is_synthetic_demo: true,
+      has_valid_coordinates: false,
+      selection_status: "invalid_coordinates",
+      unavailable_reason:
+        "Invalid saved coordinates (0, 12). Accidental defaults like (0, 0) or (0, 12) must be corrected by an administrator before participants can select this handover point.",
+      created_at: "2026-12-28T07:28:18Z",
+    };
+    const validPoint = {
+      id: 2,
+      name: "Vijayawada Bus Stand Desk",
+      location: "PNBS Main Terminal, Vijayawada",
+      landmark: "Platform 1 Enquiry",
+      latitude: 16.5089,
+      longitude: 80.6156,
+      is_active: true,
+      is_synthetic_demo: false,
+      has_valid_coordinates: true,
+      selection_status: "eligible",
+      unavailable_reason: null,
+      created_at: "2026-12-28T08:00:00Z",
+    };
+
+    const match4Ctx = {
+      match_id: 4,
+      lost_item_id: 4,
+      lost_item_name: "bag",
+      found_item_id: 3,
+      found_item_name: "bag",
+      match_status: "suggested",
+      overall_score: 0.81,
+      user_role: "owner",
+      lost_location: {
+        location_name: "lalapet",
+        approximate_latitude: 16.29055,
+        approximate_longitude: 80.45063,
+        is_approximate: false,
+      },
+      found_location: {
+        location_name: "Vijayawada Bus Stand",
+        approximate_latitude: 16.508,
+        approximate_longitude: 80.615,
+        is_approximate: true,
+      },
+      selected_recovery_point: null,
+      proposed_by_role: null,
+      owner_agreed: false,
+      finder_agreed: false,
+      mutually_agreed: false,
+      handover_status: "not_selected",
+      owner_participant: {
+        role: "owner",
+        role_label: "Item Owner",
+        display_name: "chandrika",
+        responsibility: "Receives the item at the agreed handover location",
+        point_agreed: false,
+        handover_confirmed: false,
+      },
+      finder_participant: {
+        role: "finder",
+        role_label: "Finder",
+        display_name: "prasnna",
+        responsibility: "Brings the found item to the agreed handover location",
+        point_agreed: false,
+        handover_confirmed: false,
+      },
+      owner_handover_confirmed: false,
+      finder_handover_confirmed: false,
+      handover_completed: false,
+    };
+
+    try {
+      vi.mocked(recoveryPointService.list).mockReset();
+      vi.mocked(recoveryPointService.listHandoverContexts).mockReset();
+      vi.mocked(recoveryPointService.selectHandoverPoint).mockReset();
+      vi.mocked(recoveryPointService.list).mockResolvedValueOnce([
+        invalidPoint,
+        validPoint,
+      ]);
+      vi.mocked(recoveryPointService.listHandoverContexts).mockResolvedValueOnce([
+        match4Ctx,
+      ]);
+      vi.mocked(recoveryPointService.selectHandoverPoint).mockResolvedValueOnce({
+        ...match4Ctx,
+        selected_recovery_point: validPoint,
+        proposed_by_role: "owner",
+        owner_agreed: true,
+        handover_status: "proposed",
+        owner_participant: {
+          ...match4Ctx.owner_participant,
+          point_agreed: true,
+        },
+      });
+
+      render(
+        <MemoryRouter initialEntries={["/recovery-points?matchId=4"]}>
+          <AuthProvider>
+            <RecoveryPointsPage />
+          </AuthProvider>
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Choose Safe Handover Point for Match #4/i)
+        ).toBeInTheDocument();
+        expect(
+          screen.getByTestId("selectable-recovery-point-2")
+        ).toBeInTheDocument();
+        expect(
+          screen.getByTestId("handover-point-preview-map-2")
+        ).toBeInTheDocument();
+        expect(
+          screen.getByText(/Unavailable Recovery Points \(1\)/i)
+        ).toBeInTheDocument();
+        expect(
+          screen.getAllByText(/Invalid saved coordinates \(0, 12\)/i).length
+        ).toBeGreaterThanOrEqual(1);
+      });
+
+      // Invalid point must NOT be selectable
+      expect(
+        screen.queryByTestId("selectable-recovery-point-1")
+      ).not.toBeInTheDocument();
+
+      // Must NOT silently pre-select any default point
+      const proposeBtn = screen.getByRole("button", {
+        name: /Propose \/ Select Handover Point/i,
+      });
+      expect(proposeBtn).toBeDisabled();
+
+      // Select eligible point #2 via its card button, then submit proposal
+      await user.click(screen.getByRole("button", { name: /Select Point/i }));
+      expect(proposeBtn).toBeEnabled();
+      await user.click(proposeBtn);
+
+      await waitFor(() => {
+        expect(recoveryPointService.selectHandoverPoint).toHaveBeenCalledWith(
+          4,
+          2
+        );
+        expect(
+          screen.getByText(/Proposed 'Vijayawada Bus Stand Desk' as the safe handover point/i)
+        ).toBeInTheDocument();
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
