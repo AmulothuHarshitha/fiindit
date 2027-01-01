@@ -67,6 +67,9 @@ describe("Lost & Found Item Forms and Upload Validation", () => {
     });
     fireEvent.change(fileInput, { target: { files: [validFile] } });
 
+    expect(screen.queryByText(/Private Ownership Detail/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Verification question/i)).not.toBeInTheDocument();
+
     await user.type(screen.getByLabelText(/Item name/i), "Black Laptop Bag");
     await user.type(
       screen.getByPlaceholderText(/Black laptop bag with a red keychain/i),

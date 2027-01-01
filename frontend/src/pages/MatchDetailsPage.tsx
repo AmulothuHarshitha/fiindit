@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
-import { ArrowLeft, Calendar, Lock, MapPin, MessageSquare, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Calendar, Lock, MapPin, MessageSquare } from "lucide-react";
 import { matchService } from "../services/matchService";
 import { itemService } from "../services/itemService";
 import { chatService } from "../services/chatService";
@@ -196,7 +196,7 @@ export const MatchDetailsPage: React.FC = () => {
           <AlertBanner variant="error" message={error} />
         ) : (
           <EmptyState
-            icon={ShieldCheck}
+            icon={MapPin}
             title={`Match #${matchId} not found`}
             description="Run AI matching from Discovery to inspect match evidence and locations."
             action={
@@ -353,34 +353,13 @@ export const MatchDetailsPage: React.FC = () => {
               </span>
             )}
           </Link>
-          {isFinderView ? (
-            <>
-              <Link
-                to={`/verification/${match.match_id}`}
-                state={{ match }}
-                className="btn-secondary"
-              >
-                <ShieldCheck className="h-4 w-4" />
-                Verification Status
-              </Link>
-              <Link
-                to={`/recovery-points?matchId=${match.match_id}`}
-                className="btn-primary"
-              >
-                <MapPin className="h-4 w-4" />
-                Coordinate Handover
-              </Link>
-            </>
-          ) : (
-            <Link
-              to={`/verification/${match.match_id}`}
-              state={{ match, lostItem }}
-              className="btn-primary"
-            >
-              <ShieldCheck className="h-4 w-4" />
-              Verify Ownership
-            </Link>
-          )}
+          <Link
+            to={`/recovery-points?matchId=${match.match_id}`}
+            className="btn-primary"
+          >
+            <MapPin className="h-4 w-4" />
+            Coordinate Handover
+          </Link>
         </div>
       </div>
 
@@ -388,7 +367,7 @@ export const MatchDetailsPage: React.FC = () => {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-[#6D28D9]">
-              Potential Match – Verification Required
+              Potential Match Details
             </p>
             <h1 className="mt-1 text-2xl font-bold text-[#141236]">
               Match #{match.match_id}: Lost #{match.lost_item_id} vs Found #{match.found_item_id}
@@ -416,14 +395,47 @@ export const MatchDetailsPage: React.FC = () => {
                 label={formatTierLabel(match.candidate_tier)}
               />
               <StatusBadge value={match.status} />
+              {(handoverCtx?.handover_completed ?? match.handover?.handover_completed) && (
+                <StatusBadge value="completed" label="Handover Completed" />
+              )}
             </div>
           </div>
         </div>
 
-        <AlertBanner
-          variant="info"
-          message="Visual and semantic similarity help surface candidates, but AI does not guarantee two reports refer to the exact same physical object. Complete private ownership verification before arranging handover."
-        />
+        {(handoverCtx?.handover_completed ?? match.handover?.handover_completed) ? (
+          <AlertBanner
+            variant="success"
+            title="Handover Completed"
+            message="Both the Item Owner and Finder have confirmed physical handover. Both reports are marked returned."
+          />
+        ) : (isFinderView
+            ? Boolean(
+                (handoverCtx?.finder_handover_confirmed ??
+                  match.handover?.finder_handover_confirmed) &&
+                  !(
+                    handoverCtx?.owner_handover_confirmed ??
+                    match.handover?.owner_handover_confirmed
+                  )
+              )
+            : Boolean(
+                (handoverCtx?.owner_handover_confirmed ??
+                  match.handover?.owner_handover_confirmed) &&
+                  !(
+                    handoverCtx?.finder_handover_confirmed ??
+                    match.handover?.finder_handover_confirmed
+                  )
+              )) ? (
+          <AlertBanner
+            variant="info"
+            title="Waiting for the other participant's confirmation."
+            message="Your side of the handover has been recorded. Handover will mark as completed once the other participant confirms."
+          />
+        ) : (
+          <AlertBanner
+            variant="info"
+            message="Visual and semantic similarity help surface candidates, but AI does not guarantee two reports refer to the exact same physical object. Coordinate safely with the other participant before confirming handover."
+          />
+        )}
       </div>
 
       {/* Location Comparison & OpenStreetMap */}
@@ -593,10 +605,14 @@ export const MatchDetailsPage: React.FC = () => {
               try {
                 const updated = await recoveryPointService.confirmHandover(match.match_id);
                 setHandoverCtx(updated);
+                if (updated.handover_completed) {
+                  setLostItem((prev) => (prev ? { ...prev, status: "returned" } : prev));
+                  setFoundItem((prev) => (prev ? { ...prev, status: "returned" } : prev));
+                }
                 setHandoverMsg(
                   updated.handover_completed
-                    ? "Handover completed! Both Finder and Item Owner have confirmed recovery."
-                    : "Your handover confirmation has been recorded."
+                    ? "Handover Completed! Both Finder and Item Owner have confirmed recovery."
+                    : "Waiting for the other participant's confirmation."
                 );
               } catch (err) {
                 setError(parseApiError(err).message);
@@ -699,7 +715,7 @@ export const MatchDetailsPage: React.FC = () => {
                   Owner Photo &amp; Private Answers Protected by Backend Privacy Rules
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Finders cannot view the owner&apos;s uploaded photograph or private verification
+                  Finders cannot view the owner&apos;s uploaded photograph or private account
                   details.
                 </p>
               </div>
@@ -812,8 +828,8 @@ export const MatchDetailsPage: React.FC = () => {
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
                   Phase 2 restricts direct access to another user&apos;s uploaded image until
-                  ownership verification and recovery coordination. The visual score below was
-                  computed server-side by CLIP.
+                  mutual recovery coordination. The visual score below was computed server-side by
+                  CLIP.
                 </p>
               </div>
             </div>

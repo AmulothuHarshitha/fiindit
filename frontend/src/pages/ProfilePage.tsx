@@ -109,8 +109,7 @@ export const ProfilePage: React.FC = () => {
           Privacy &amp; Session Security
         </div>
         <p className="text-xs text-slate-600">
-          Passwords are hashed with Argon2 and private ownership verification answers are hashed
-          with salted PBKDF2-HMAC-SHA256 on the server. Signing out immediately revokes your
+          Passwords are hashed with Argon2 on the server, and signing out immediately revokes your
           current JWT on the backend.
         </p>
         <button type="button" onClick={handleLogout} className="btn-danger text-xs">

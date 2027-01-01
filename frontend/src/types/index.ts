@@ -255,6 +255,10 @@ export interface FoundItemMatchNotice {
   lost_item_category?: string | null;
   overall_score: number;
   status: MatchStatus;
+  handover_status?: string;
+  owner_handover_confirmed?: boolean;
+  finder_handover_confirmed?: boolean;
+  handover_completed?: boolean;
   created_at: string;
   message: string;
 }

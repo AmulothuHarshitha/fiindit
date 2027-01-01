@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Plus, Trash2, UploadCloud, X } from "lucide-react";
 import { itemService } from "../services/itemService";
 import { journeyService } from "../services/journeyService";
-import type { JourneyEvent, LocationCategory, PrivateFeatureInput } from "../types";
+import type { JourneyEvent, LocationCategory } from "../types";
 import { AlertBanner } from "../components/common/AlertBanner";
 import { LocationPickerSection } from "../components/common/LocationPickerSection";
 import { validateRecoveryPointCoordinates } from "../components/common/RecoveryPointLocationPickerMap";
@@ -41,12 +41,6 @@ export const ReportLostPage: React.FC = () => {
   const [longitude, setLongitude] = useState("");
   const [eventDate, setEventDate] = useState("");
   const [eventTime, setEventTime] = useState("");
-
-  // Private ownership verification features
-  const [privateQuestion, setPrivateQuestion] = useState(
-    "What distinctive private detail or accessory is on your item?"
-  );
-  const [privateAnswer, setPrivateAnswer] = useState("");
 
   // Optional journey stops
   const [stops, setStops] = useState<JourneyEvent[]>([]);
@@ -156,15 +150,6 @@ export const ReportLostPage: React.FC = () => {
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const privateFeatures: PrivateFeatureInput[] = [];
-    if (privateAnswer.trim()) {
-      privateFeatures.push({
-        feature_id: "pf_primary",
-        question: privateQuestion.trim() || "What private detail identifies your item?",
-        answer: privateAnswer.trim(),
-      });
-    }
-
     setSubmitting(true);
     try {
       const created = await itemService.createLost({
@@ -180,7 +165,6 @@ export const ReportLostPage: React.FC = () => {
           accessories,
           distinctive_marks,
         },
-        private_features: privateFeatures,
         location: location.trim() || undefined,
         location_category: locationCategory || undefined,
         location_description: locationDescription.trim() || undefined,
@@ -464,44 +448,6 @@ export const ReportLostPage: React.FC = () => {
                 ))}
               </ul>
             )}
-          </div>
-        </div>
-
-        {/* Private Verification Detail */}
-        <div className="card space-y-4">
-          <h2 className="text-base font-bold text-[#141236]">
-            4. Private Ownership Detail (Protected)
-          </h2>
-          <p className="text-xs text-slate-600">
-            Stored strictly as a salted PBKDF2 hash on the server and never exposed to finders or
-            other users.
-          </p>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="pf-question" className="mb-1 block text-sm font-medium text-slate-700">
-                Verification question
-              </label>
-              <input
-                id="pf-question"
-                type="text"
-                className="input-field"
-                value={privateQuestion}
-                onChange={(e) => setPrivateQuestion(e.target.value)}
-              />
-            </div>
-            <div>
-              <label htmlFor="pf-answer" className="mb-1 block text-sm font-medium text-slate-700">
-                Private answer (optional now, can set at verification)
-              </label>
-              <input
-                id="pf-answer"
-                type="password"
-                className="input-field"
-                placeholder="e.g., Red keychain"
-                value={privateAnswer}
-                onChange={(e) => setPrivateAnswer(e.target.value)}
-              />
-            </div>
           </div>
         </div>
 

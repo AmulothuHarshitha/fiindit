@@ -17,7 +17,6 @@ import { MatchChatPage } from "./pages/MatchChatPage";
 import { LostItemInboxPage } from "./pages/LostItemInboxPage";
 import { ChatHubPage } from "./pages/ChatHubPage";
 import { HelpSupportPage } from "./pages/HelpSupportPage";
-import { VerificationPage } from "./pages/VerificationPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { RecoveryPointsPage } from "./pages/RecoveryPointsPage";
 import { RecoveryPointDetailPage } from "./pages/RecoveryPointDetailPage";
@@ -50,7 +49,6 @@ export const AppRoutes: React.FC = () => (
       <Route path="/matches/:matchId/chat" element={<MatchChatPage />} />
       <Route path="/chat" element={<ChatHubPage />} />
       <Route path="/help" element={<HelpSupportPage />} />
-      <Route path="/verification/:matchId" element={<VerificationPage />} />
       <Route path="/notifications" element={<NotificationsPage />} />
       <Route path="/recovery-points" element={<RecoveryPointsPage />} />
       <Route path="/profile" element={<ProfilePage />} />

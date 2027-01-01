@@ -5,7 +5,6 @@ import {
   Expand,
   Filter,
   MapPin,
-  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import { itemService } from "../services/itemService";
@@ -323,7 +322,7 @@ export const SearchItemsPage: React.FC = () => {
         <section className="space-y-4">
           <AlertBanner
             variant="info"
-            title="Potential Match – Verification Required"
+            title="Potential Match Candidates"
             message={searchResult.ownership_note}
           />
 
@@ -403,7 +402,7 @@ export const SearchItemsPage: React.FC = () => {
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
                           <p className="text-xs font-semibold uppercase tracking-wider text-[#6D28D9]">
-                            Potential Match – Verification Required
+                            Potential Match Candidate
                           </p>
                           <h3 className="mt-0.5 text-lg font-bold text-[#141236]">
                             {match.found_item_preview?.item_name ||
@@ -494,12 +493,11 @@ export const SearchItemsPage: React.FC = () => {
                         Inspect Evidence
                       </Link>
                       <Link
-                        to={`/verification/${match.match_id}`}
-                        state={{ match, lostItem: selectedItem }}
+                        to={`/recovery-points?matchId=${match.match_id}`}
                         className="btn-primary flex-1 text-xs"
                       >
-                        <ShieldCheck className="h-4 w-4" />
-                        Verify Ownership
+                        <MapPin className="h-4 w-4" />
+                        Coordinate Handover
                       </Link>
                     </div>
                   </article>

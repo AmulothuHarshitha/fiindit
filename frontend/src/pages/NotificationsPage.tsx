@@ -8,7 +8,6 @@ import {
   ExternalLink,
   MapPin,
   MessageSquare,
-  ShieldCheck,
 } from "lucide-react";
 import { notificationService } from "../services/notificationService";
 import { useRealtimeSync } from "../hooks/useRealtimeSync";
@@ -110,8 +109,8 @@ export const NotificationsPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-[#141236]">Notifications</h1>
           <p className="text-sm text-slate-600">
-            Updates from AI matching, handover coordination, ownership verification, and report
-            status changes ({unreadCount} unread).
+            Updates from AI matching, handover coordination, and report status changes (
+            {unreadCount} unread).
           </p>
         </div>
         {unreadCount > 0 && (
@@ -130,7 +129,7 @@ export const NotificationsPage: React.FC = () => {
         <EmptyState
           icon={Bell}
           title="No notifications yet"
-          description="You will see potential match alerts, confirmed handover locations, and verification updates here."
+          description="You will see potential match alerts, confirmed handover locations, and report updates here."
         />
       ) : (
         <div className="space-y-4">
@@ -340,13 +339,6 @@ export const NotificationsPage: React.FC = () => {
                           >
                             <MapPin className="h-3.5 w-3.5" />
                             Coordinate Handover
-                          </Link>
-                          <Link
-                            to={`/verification/${n.related_match_id}`}
-                            className="inline-flex items-center gap-1 font-semibold text-[#10B981] hover:underline"
-                          >
-                            <ShieldCheck className="h-3.5 w-3.5" />
-                            Verify Ownership
                           </Link>
                         </>
                       )}

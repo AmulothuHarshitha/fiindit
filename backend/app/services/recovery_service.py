@@ -1303,24 +1303,27 @@ def confirm_match_handover(
 
     _ensure_handover_categories_compatible(lost_item, found_item)
 
-    if match.status not in {
-        MatchStatus.VERIFIED.value,
-        MatchStatus.MANUAL_APPROVED.value,
-    }:
-        raise AppHTTPException(
-            status_code=409,
-            error_code="VERIFICATION_REQUIRED_FOR_HANDOVER",
-            message=(
-                "Handover confirmation requires completed ownership verification "
-                "(or administrator manual review approval) before items can be marked returned."
-            ),
-        )
-
     if not _is_handover_mutually_agreed(match):
         raise AppHTTPException(
             status_code=409,
             error_code="HANDOVER_POINT_NOT_AGREED",
             message="Both Finder and Item Owner must mutually agree on a handover location before confirming handover.",
+        )
+
+    if match.owner_handover_confirmed and match.finder_handover_confirmed:
+        raise AppHTTPException(
+            status_code=409,
+            error_code="HANDOVER_ALREADY_COMPLETED",
+            message="Handover has already been completed and confirmed by both participants.",
+        )
+
+    if (is_owner and match.owner_handover_confirmed) or (
+        is_finder and match.finder_handover_confirmed
+    ):
+        raise AppHTTPException(
+            status_code=409,
+            error_code="HANDOVER_ALREADY_CONFIRMED",
+            message="You have already confirmed your side of the handover. Waiting for the other participant's confirmation.",
         )
 
     now = datetime.now(timezone.utc)

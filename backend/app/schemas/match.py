@@ -172,6 +172,10 @@ class FoundItemMatchNotice(BaseModel):
     lost_item_category: Optional[str] = None
     overall_score: float = Field(..., ge=0.0, le=1.0)
     status: MatchStatus
+    handover_status: str = "not_selected"
+    owner_handover_confirmed: bool = False
+    finder_handover_confirmed: bool = False
+    handover_completed: bool = False
     created_at: datetime
     message: str
 

@@ -210,7 +210,7 @@ export const AuthLayout: React.FC<AuthLayoutProps> = ({
 
         <p className="mt-5 flex items-center justify-center gap-1.5 text-center text-[11px] text-indigo-200/60">
           <ShieldCheck className="h-3.5 w-3.5 text-violet-400" />
-          Protected with JWT Bearer sessions &amp; private PBKDF2 ownership checks
+          Protected with JWT Bearer sessions &amp; participant-only handover privacy
         </p>
       </div>
     </div>

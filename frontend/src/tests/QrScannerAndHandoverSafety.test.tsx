@@ -235,21 +235,96 @@ describe("QR Camera Scanner & Handover Eligibility Safety", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText(/Ownership Verification Required/i)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Confirm Item Received/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Ownership Verification Required/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Verify Ownership/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Confirm Handover Completed/i })).toBeInTheDocument();
 
     cleanup();
 
+    // Waiting state after one participant confirms prevents duplicate click
     render(
       <MemoryRouter>
         <HandoverCoordinationCard
-          data={{ ...baseData, matchStatus: "verified" }}
+          data={{
+            ...baseData,
+            handoverStatus: "partially_confirmed",
+            ownerHandoverConfirmed: true,
+            finderHandoverConfirmed: false,
+          }}
           userRole="owner"
           onConfirmHandover={vi.fn()}
         />
       </MemoryRouter>
     );
 
-    expect(screen.getByRole("button", { name: /Confirm Item Received/i })).toBeInTheDocument();
+    expect(
+      screen.getByText(/Waiting for the other participant's confirmation\./i)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Confirm Handover Completed/i })
+    ).not.toBeInTheDocument();
+
+    cleanup();
+
+    // Counterparty still sees Confirm Handover Completed until they confirm
+    render(
+      <MemoryRouter>
+        <HandoverCoordinationCard
+          data={{
+            ...baseData,
+            handoverStatus: "partially_confirmed",
+            ownerHandoverConfirmed: true,
+            finderHandoverConfirmed: false,
+          }}
+          userRole="finder"
+          onConfirmHandover={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole("button", { name: /Confirm Handover Completed/i })).toBeInTheDocument();
+
+    cleanup();
+
+    // Completed state shows prominent Handover Completed status
+    render(
+      <MemoryRouter>
+        <HandoverCoordinationCard
+          data={{
+            ...baseData,
+            handoverStatus: "completed",
+            ownerHandoverConfirmed: true,
+            finderHandoverConfirmed: true,
+            handoverCompleted: true,
+          }}
+          userRole="owner"
+          onConfirmHandover={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getAllByText(/Handover Completed/i).length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.queryByRole("button", { name: /Confirm Handover Completed/i })
+    ).not.toBeInTheDocument();
+
+    cleanup();
+
+    for (const rejectedStatus of ["rejected", "manual_rejected"]) {
+      render(
+        <MemoryRouter>
+          <HandoverCoordinationCard
+            data={{ ...baseData, matchStatus: rejectedStatus }}
+            userRole="owner"
+            onConfirmHandover={vi.fn()}
+          />
+        </MemoryRouter>
+      );
+
+      expect(
+        screen.queryByRole("button", { name: /Confirm Handover Completed/i })
+      ).not.toBeInTheDocument();
+      cleanup();
+    }
   });
 });

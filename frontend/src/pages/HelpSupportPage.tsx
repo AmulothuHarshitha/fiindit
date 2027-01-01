@@ -9,7 +9,6 @@ import {
   MessageSquare,
   PackageSearch,
   QrCode,
-  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 
@@ -24,7 +23,7 @@ export const HelpSupportPage: React.FC = () => {
         <h1 className="mt-2 text-2xl font-bold">Help &amp; Support</h1>
         <p className="mt-1 max-w-2xl text-sm text-indigo-100">
           Learn how FindIt AI uses real CLIP visual matching, multilingual descriptions, private
-          ownership verification, and safe recovery desks to help bring belongings home.
+          participant chat, and safe recovery desks to help bring belongings home.
         </p>
       </div>
 
@@ -39,17 +38,17 @@ export const HelpSupportPage: React.FC = () => {
           },
           {
             title: "2. Review AI Smart Match Alerts",
-            desc: "CLIP & MiniLM evaluate similarity independently. Similarity scores rank candidates cleanly and never bypass verification.",
+            desc: "CLIP & MiniLM evaluate similarity independently. Similarity scores rank candidates cleanly so participants can inspect evidence carefully.",
             icon: Sparkles,
             to: "/inbox",
             cta: "Open Match Inbox",
           },
           {
-            title: "3. Verify Ownership Privately",
-            desc: "Challenge answers are salted & hashed with PBKDF2. Finders never see your private questions or secret answers.",
-            icon: ShieldCheck,
-            to: "/my-reports",
-            cta: "View My Reports",
+            title: "3. Connect via Private Chat",
+            desc: "Coordinate directly with matched participants inside isolated per-match chat without exposing phone numbers or emails.",
+            icon: MessageSquare,
+            to: "/chat",
+            cta: "Open Chats",
           },
           {
             title: "4. Coordinate & Scan QR Safe Desks",

@@ -316,8 +316,8 @@ export const RecoveryPointsPage: React.FC = () => {
       );
       setSuccessMsg(
         updated.handover_completed
-          ? `Handover completed for Match #${updated.match_id}! Both Finder and Item Owner have confirmed recovery.`
-          : `Recorded your handover confirmation for Match #${updated.match_id}. Waiting for counterparty confirmation.`
+          ? `Handover Completed for Match #${updated.match_id}! Both Finder and Item Owner have confirmed recovery.`
+          : `Waiting for the other participant's confirmation. Your handover confirmation for Match #${updated.match_id} has been saved.`
       );
     } catch (err) {
       setError(parseApiError(err).message);
@@ -728,10 +728,7 @@ export const RecoveryPointsPage: React.FC = () => {
                   <p className="text-xs text-slate-600">
                     {activeHandover.handover_completed
                       ? `Handover for Match #${activeHandover.match_id} is completed.`
-                      : activeHandover.match_status === "verified" ||
-                        activeHandover.match_status === "manual_approved"
-                      ? "Suggest a public meeting place for this match. The other participant must accept it before mutual agreement is finalized."
-                      : `Match #${activeHandover.match_id} (${activeHandover.match_status}) can coordinate and mutually agree on a meeting location now; physical handover confirmation unlocks after ownership verification.`}
+                      : `Match #${activeHandover.match_id} (${activeHandover.match_status}) — suggest or agree on a public meeting location, then both participants can confirm physical handover.`}
                   </p>
                 </div>
                 {!activeHandover.handover_completed && (

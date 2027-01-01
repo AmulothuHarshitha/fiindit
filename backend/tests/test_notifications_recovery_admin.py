@@ -552,25 +552,7 @@ def test_handover_participants_explicit_confirmation_and_qr_privacy(
     client.get(f"/api/v1/recovery-points/{rp['id']}")
     assert client.get(f"/api/v1/items/{lost['id']}", headers=owner_h).json()["status"] == "active"
 
-    # Unverified match CANNOT confirm physical handover even after recovery point agreement
-    unverified_attempt = client.post(
-        f"/api/v1/recovery-points/matches/{match_id}/confirm-handover",
-        headers=finder_h,
-    )
-    assert unverified_attempt.status_code == 409
-
-    # Owner completes private ownership verification first
-    ver_start = client.post(f"/api/v1/verification/{match_id}/start", headers=owner_h, json={})
-    assert ver_start.status_code == 200
-    qid = ver_start.json()["questions"][0]["question_id"]
-    ver_ans = client.post(
-        f"/api/v1/verification/{match_id}/answer",
-        headers=owner_h,
-        json={"submitted_answers": {qid: "SilverLotus99"}},
-    )
-    assert ver_ans.status_code == 200 and ver_ans.json()["status"] == "verified"
-
-    # Finder confirms item brought to handover point -> partially confirmed, not yet returned
+    # Once recovery point is mutually agreed, Finder confirms item brought to handover point -> partially confirmed, not yet returned
     finder_conf = client.post(
         f"/api/v1/recovery-points/matches/{match_id}/confirm-handover",
         headers=finder_h,
@@ -581,7 +563,16 @@ def test_handover_participants_explicit_confirmation_and_qr_privacy(
     assert fc["owner_handover_confirmed"] is False
     assert fc["handover_completed"] is False
     assert fc["handover_status"] == "partially_confirmed"
-    assert client.get(f"/api/v1/items/{lost['id']}", headers=owner_h).json()["status"] == "matched"
+    assert client.get(f"/api/v1/items/{lost['id']}", headers=owner_h).json()["status"] != "returned"
+    assert client.get(f"/api/v1/items/{found['id']}", headers=finder_h).json()["status"] != "returned"
+
+    # Duplicate confirmation by the same participant is rejected cleanly (409)
+    dup_finder = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/confirm-handover",
+        headers=finder_h,
+    )
+    assert dup_finder.status_code == 409
+    assert dup_finder.json()["error"]["code"] == "HANDOVER_ALREADY_CONFIRMED"
 
     # Owner confirms item received -> completed and both items marked returned
     owner_conf = client.post(
@@ -596,6 +587,41 @@ def test_handover_participants_explicit_confirmation_and_qr_privacy(
     assert oc["handover_status"] == "completed"
     assert client.get(f"/api/v1/items/{lost['id']}", headers=owner_h).json()["status"] == "returned"
     assert client.get(f"/api/v1/items/{found['id']}", headers=finder_h).json()["status"] == "returned"
+
+    # Duplicate confirmation after completion is rejected (409)
+    dup_owner = client.post(
+        f"/api/v1/recovery-points/matches/{match_id}/confirm-handover",
+        headers=owner_h,
+    )
+    assert dup_owner.status_code == 409
+    assert dup_owner.json()["error"]["code"] == "HANDOVER_ALREADY_COMPLETED"
+
+    # Confirmation state persists across fresh login & dashboard / handover endpoints
+    fresh_owner_tok = client.post(
+        "/api/v1/auth/login",
+        json={"email": "arjun_handover@example.com", "password": "StrongPassword1!"},
+    ).json()["access_token"]
+    fresh_owner_h = {"Authorization": f"Bearer {fresh_owner_tok}"}
+    fresh_ctx = client.get(
+        f"/api/v1/recovery-points/matches/{match_id}/handover",
+        headers=fresh_owner_h,
+    )
+    assert fresh_ctx.status_code == 200
+    assert fresh_ctx.json()["handover_status"] == "completed"
+    assert fresh_ctx.json()["handover_completed"] is True
+
+    owner_dash = client.get("/api/v1/matching/my-matches", headers=fresh_owner_h).json()
+    assert any(
+        m["match_id"] == match_id and m["handover"]["handover_completed"] is True
+        for m in owner_dash["lost_matches"]
+    )
+    finder_dash = client.get("/api/v1/matching/my-matches", headers=finder_h).json()
+    assert any(
+        fm["match_id"] == match_id
+        and fm["handover_completed"] is True
+        and fm["handover_status"] == "completed"
+        for fm in finder_dash["found_matches"]
+    )
 
 
 def test_handover_eligibility_blocks_suggested_under_review_rejected_and_allows_manual_approved(
@@ -674,8 +700,8 @@ def test_handover_eligibility_blocks_suggested_under_review_rejected_and_allows_
         json={"decision": "accept"},
     )
 
-    # suggested, under_review, rejected, manual_rejected must ALL be rejected (409)
-    for bad_status in ("suggested", "under_review", "rejected", "manual_rejected"):
+    # rejected and manual_rejected must still be rejected (409)
+    for bad_status in ("rejected", "manual_rejected"):
         match_obj.status = bad_status
         db_session.add(match_obj)
         db_session.commit()
@@ -683,8 +709,8 @@ def test_handover_eligibility_blocks_suggested_under_review_rejected_and_allows_
         assert res.status_code == 409, f"Expected 409 for status={bad_status}, got {res.status_code}"
         assert db_session.get(Item, lost["id"]).status != "returned"
 
-    # Unauthorized outsider rejected (403)
-    match_obj.status = "manual_approved"
+    # Suggested match without blocking verification allows explicit handover confirmation once mutually agreed
+    match_obj.status = "suggested"
     db_session.add(match_obj)
     db_session.commit()
     assert (
@@ -695,11 +721,13 @@ def test_handover_eligibility_blocks_suggested_under_review_rejected_and_allows_
         == 403
     )
 
-    # manual_approved allows explicit two-party handover completion (single confirmation stays incomplete)
+    # manual_approved / suggested allow explicit two-party handover completion (single confirmation stays incomplete)
     p1 = client.post(f"/api/v1/recovery-points/matches/{match_obj.id}/confirm-handover", headers=owner_h).json()
     assert p1["handover_completed"] is False
+    assert p1["handover_status"] == "partially_confirmed"
     p2 = client.post(f"/api/v1/recovery-points/matches/{match_obj.id}/confirm-handover", headers=finder_h).json()
     assert p2["handover_completed"] is True
+    assert p2["handover_status"] == "completed"
     db_session.expire_all()
     assert db_session.get(Item, lost["id"]).status == "returned"
     assert db_session.get(Item, found["id"]).status == "returned"

@@ -7,7 +7,6 @@ import {
   Inbox,
   MapPin,
   MessageSquare,
-  ShieldCheck,
   UserCheck,
 } from "lucide-react";
 import { matchService } from "../services/matchService";
@@ -34,7 +33,6 @@ const FILTER_OPTIONS: { value: InboxFilterOption; label: string }[] = [
   { value: "low", label: "Low Matches" },
   { value: "contacted", label: "Contacted" },
   { value: "uncontacted", label: "Uncontacted" },
-  { value: "verified", label: "Ownership Verification Completed" },
   { value: "returned", label: "Returned" },
 ];
 
@@ -491,11 +489,11 @@ export const LostItemInboxPage: React.FC = () => {
                         Inspect Evidence
                       </Link>
                       <Link
-                        to={`/verification/${cand.match_id}`}
+                        to={`/recovery-points?matchId=${cand.match_id}`}
                         className="btn-secondary px-3 py-1.5 text-xs"
                       >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        Verify Ownership
+                        <MapPin className="h-3.5 w-3.5" />
+                        Coordinate Handover
                       </Link>
                     </div>
                   </div>

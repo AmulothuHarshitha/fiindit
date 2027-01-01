@@ -90,31 +90,29 @@ export const HandoverCoordinationCard: React.FC<HandoverCoordinationCardProps> =
 
   const privateHandoverUrl = `${resolvePublicAppOrigin()}/matches/${data.matchId}`;
 
-  const verificationSatisfied =
-    !data.matchStatus ||
-    data.matchStatus === "verified" ||
-    data.matchStatus === "manual_approved";
+  const canConfirmHandover =
+    data.matchStatus !== "rejected" && data.matchStatus !== "manual_rejected";
 
   const canConfirmFinder =
-    verificationSatisfied &&
+    canConfirmHandover &&
     data.mutuallyAgreed &&
     userRole === "finder" &&
     !data.finderHandoverConfirmed &&
     !data.handoverCompleted;
   const canConfirmOwner =
-    verificationSatisfied &&
+    canConfirmHandover &&
     data.mutuallyAgreed &&
     userRole === "owner" &&
     !data.ownerHandoverConfirmed &&
     !data.handoverCompleted;
 
   const badgeVariant =
-    data.handoverStatus === "completed"
-      ? "verified"
+    data.handoverCompleted || data.handoverStatus === "completed"
+      ? "completed"
       : data.handoverStatus === "ready_for_handover"
       ? "matched"
       : data.handoverStatus === "partially_confirmed"
-      ? "pending"
+      ? "partially_confirmed"
       : "not_started";
 
   return (
@@ -136,7 +134,11 @@ export const HandoverCoordinationCard: React.FC<HandoverCoordinationCardProps> =
           </Link>
           <StatusBadge
             value={badgeVariant}
-            label={STATUS_LABELS[data.handoverStatus] || data.handoverStatus}
+            label={
+              data.handoverCompleted
+                ? STATUS_LABELS.completed
+                : STATUS_LABELS[data.handoverStatus] || data.handoverStatus
+            }
           />
         </div>
       </div>
@@ -420,34 +422,46 @@ export const HandoverCoordinationCard: React.FC<HandoverCoordinationCardProps> =
 
       {/* Explicit Handover Confirmation Controls */}
       {data.handoverCompleted ? (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
-          <p className="font-bold">Handover Completed &amp; Explicitly Confirmed by Both Parties</p>
-          <p className="mt-0.5">
+        <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-3.5 text-xs text-emerald-900">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-bold text-emerald-900">Handover Completed</p>
+            <StatusBadge value="completed" label="Handover Completed" />
+          </div>
+          <p className="mt-1">
             Both Finder and Item Owner confirmed physical handover at{" "}
-            {data.pointName || "the agreed recovery point"}.
+            {data.pointName || "the agreed recovery point"}. Both item reports are marked returned.
           </p>
         </div>
-      ) : !verificationSatisfied && data.mutuallyAgreed ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+      ) : canConfirmHandover &&
+        data.mutuallyAgreed &&
+        ((userRole === "owner" && data.ownerHandoverConfirmed && !data.finderHandoverConfirmed) ||
+          (userRole === "finder" &&
+            data.finderHandoverConfirmed &&
+            !data.ownerHandoverConfirmed)) ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 space-y-1">
+          <p className="font-bold">Waiting for the other participant&apos;s confirmation.</p>
           <p>
-            <strong>Ownership Verification Required:</strong> Complete private ownership
-            verification (or administrator manual approval) before confirming physical handover.
+            Your side of the handover has been recorded. Handover will complete and mark both items
+            as returned once the other participant clicks Confirm Handover Completed.
           </p>
-          {userRole === "owner" && (
-            <Link to={`/verification/${data.matchId}`} className="btn-primary px-3 py-1.5 text-xs">
-              Verify Ownership
-            </Link>
-          )}
         </div>
       ) : (
         onConfirmHandover &&
         (canConfirmFinder || canConfirmOwner) && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-[#FAF9FE] p-3">
-            <p className="text-xs text-slate-700">
-              {canConfirmFinder
-                ? "Have you brought the found item to the agreed handover location?"
-                : "Have you received your lost item from the agreed handover location?"}
-            </p>
+            <div className="space-y-0.5 text-xs text-slate-700">
+              {((userRole === "owner" && data.finderHandoverConfirmed) ||
+                (userRole === "finder" && data.ownerHandoverConfirmed)) && (
+                <p className="font-semibold text-[#6D28D9]">
+                  The other participant has already confirmed their side.
+                </p>
+              )}
+              <p>
+                {canConfirmFinder
+                  ? "Confirm once you have physically handed over the found item at the agreed location."
+                  : "Confirm once you have physically received your item at the agreed location."}
+              </p>
+            </div>
             <button
               type="button"
               disabled={confirming}
@@ -455,11 +469,7 @@ export const HandoverCoordinationCard: React.FC<HandoverCoordinationCardProps> =
               className="btn-primary text-xs"
             >
               <ShieldCheck className="h-4 w-4" />
-              {confirming
-                ? "Confirming..."
-                : canConfirmFinder
-                ? "Confirm Item Brought to Handover Point"
-                : "Confirm Item Received"}
+              {confirming ? "Confirming..." : "Confirm Handover Completed"}
             </button>
           </div>
         )
@@ -467,7 +477,7 @@ export const HandoverCoordinationCard: React.FC<HandoverCoordinationCardProps> =
 
       <p className="text-[11px] text-slate-500">
         Security &amp; Privacy: Scanning a QR code displays public recovery desk info only, never
-        exposes phone numbers or private verification answers, and never marks an item recovered
+        exposes phone numbers or private account details, and never marks an item recovered
         automatically without explicit confirmation from both participants.
       </p>
     </div>

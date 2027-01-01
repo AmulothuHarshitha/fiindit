@@ -3,6 +3,8 @@ import React from "react";
 const VARIANT_CLASSES: Record<string, string> = {
   active: "bg-emerald-50 text-emerald-700 border-emerald-200",
   matched: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  completed: "bg-emerald-100 text-emerald-800 border-emerald-300",
+  partially_confirmed: "bg-amber-50 text-amber-800 border-amber-200",
   returned: "bg-emerald-100/80 text-emerald-800 border-emerald-200",
   closed: "bg-slate-100 text-slate-600 border-slate-200",
   suggested: "bg-violet-50 text-violet-700 border-violet-200",

@@ -1112,6 +1112,13 @@ def list_my_matches(
                 lost_item_category=lost_item.category,
                 overall_score=match_row.overall_score,
                 status=MatchStatus(match_row.status),
+                handover_status=recovery_service._compute_handover_status(match_row),
+                owner_handover_confirmed=bool(match_row.owner_handover_confirmed),
+                finder_handover_confirmed=bool(match_row.finder_handover_confirmed),
+                handover_completed=bool(
+                    match_row.owner_handover_confirmed
+                    and match_row.finder_handover_confirmed
+                ),
                 created_at=match_row.created_at,
                 message=status_msg,
             )

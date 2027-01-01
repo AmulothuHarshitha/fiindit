@@ -46,8 +46,8 @@ export const LandingPage: React.FC = () => {
               </Link>
             </div>
             <p className="mt-4 text-xs text-slate-500">
-              Honest AI assistance: scores indicate candidate likelihood and require private
-              ownership verification—no system can guarantee every lost item is recovered.
+              Honest AI assistance: scores indicate candidate likelihood and guide safe handover
+              coordination—no system can guarantee every lost item is recovered.
             </p>
           </div>
 
@@ -86,8 +86,8 @@ export const LandingPage: React.FC = () => {
                   detail: "Separates look-alike items using colour, brand & accessories",
                 },
                 {
-                  label: "Private Ownership Verification",
-                  detail: "Salted PBKDF2 challenge protects private identifying details",
+                  label: "Safe Handover Coordination",
+                  detail: "Private match chat, agreed meeting points, and two-party confirmation",
                 },
               ].map((row) => (
                 <div
@@ -131,8 +131,8 @@ export const LandingPage: React.FC = () => {
             },
             {
               step: "3. Recover",
-              title: "Verify & Coordinate",
-              desc: "Review potential matches and complete private ownership verification before arranging handover at a recovery point.",
+              title: "Connect & Coordinate",
+              desc: "Review potential matches, chat privately, and agree on a safe handover point with two-party confirmation.",
               icon: ShieldCheck,
             },
           ].map((card) => {
@@ -185,8 +185,8 @@ export const LandingPage: React.FC = () => {
               },
               {
                 icon: ShieldCheck,
-                title: "Private Verification",
-                text: "Salted PBKDF2 private challenges protect claimant details from exposure.",
+                title: "Safe Handover",
+                text: "Participant-only chat and explicit two-party handover confirmation keep exchanges secure.",
               },
             ].map((feat) => {
               const Icon = feat.icon;
@@ -211,8 +211,8 @@ export const LandingPage: React.FC = () => {
               <p className="mt-3 text-sm leading-relaxed text-indigo-100">
                 Built for campus and public-transit communities, FindIt AI keeps humans in control:
                 every match highlights both supporting and conflicting evidence, never claims 100%
-                certainty from a photo alone, and gates sensitive details behind private ownership
-                verification.
+                certainty from a photo alone, and keeps participant coordination private until
+                mutual handover confirmation.
               </p>
             </div>
             <div className="flex flex-wrap gap-4 lg:justify-end">

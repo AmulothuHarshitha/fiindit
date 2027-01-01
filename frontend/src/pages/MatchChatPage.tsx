@@ -251,7 +251,7 @@ export const MatchChatPage: React.FC = () => {
 
         <p className="flex items-center gap-1.5 text-[11px] text-slate-500">
           <ShieldCheck className="h-3.5 w-3.5 text-[#10B981]" />
-          Phone numbers, email addresses, and private verification answers are never shared here.
+          Phone numbers, email addresses, and personal account details are never shared here.
           Location sharing always requires explicit action.
         </p>
       </div>

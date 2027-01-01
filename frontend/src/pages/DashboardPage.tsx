@@ -824,8 +824,8 @@ export const DashboardPage: React.FC = () => {
                 Detected Potential Matches
               </h2>
               <p className="text-xs text-slate-600">
-                Real Phase 1 AI matches detected automatically across users. Complete ownership
-                verification before arranging handover.
+                Real Phase 1 AI matches detected automatically across users. Inspect candidate
+                evidence or coordinate handover directly.
               </p>
             </div>
             <Link to="/search" className="text-xs font-semibold text-[#5B4DF6] hover:underline">
@@ -846,7 +846,7 @@ export const DashboardPage: React.FC = () => {
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
                           <p className="text-[11px] font-bold uppercase tracking-wider text-[#6D28D9]">
-                            Potential Match &ndash; Verification Required
+                            Potential Match Candidate
                           </p>
                           <h3 className="text-sm font-bold text-[#141236]">
                             {m.found_item_preview?.item_name || `Found Report #${m.found_item_id}`}{" "}
@@ -859,15 +859,29 @@ export const DashboardPage: React.FC = () => {
                           <span className="text-lg font-extrabold text-[#141236]">
                             {formatScorePercent(m.overall_score)}
                           </span>
-                          <div className="mt-0.5 flex justify-end gap-1">
+                          <div className="mt-0.5 flex flex-wrap justify-end gap-1">
                             <StatusBadge
                               value={m.candidate_tier}
                               label={formatTierLabel(m.candidate_tier)}
                             />
                             <StatusBadge value={m.status} />
+                            {m.handover?.handover_completed && (
+                              <StatusBadge value="completed" label="Handover Completed" />
+                            )}
                           </div>
                         </div>
                       </div>
+
+                      {m.handover?.handover_completed ? (
+                        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800">
+                          Handover Completed &mdash; Both Owner and Finder confirmed physical handover.
+                        </p>
+                      ) : m.handover?.owner_handover_confirmed &&
+                        !m.handover?.finder_handover_confirmed ? (
+                        <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900">
+                          Waiting for the other participant&apos;s confirmation.
+                        </p>
+                      ) : null}
 
                       {m.found_item_preview && (
                         <p className="text-xs text-slate-700">
@@ -895,12 +909,11 @@ export const DashboardPage: React.FC = () => {
                         Inspect Evidence
                       </Link>
                       <Link
-                        to={`/verification/${m.match_id}`}
-                        state={{ match: m, lostItem: ownerLostItem }}
+                        to={`/recovery-points?matchId=${m.match_id}`}
                         className="btn-primary flex-1 py-1.5 text-xs"
                       >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        Verify Ownership
+                        <MapPin className="h-3.5 w-3.5" />
+                        Coordinate Handover
                       </Link>
                     </div>
                   </div>
@@ -935,6 +948,13 @@ export const DashboardPage: React.FC = () => {
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge value={fn.status} />
+                    {fn.handover_completed ? (
+                      <StatusBadge value="completed" label="Handover Completed" />
+                    ) : fn.finder_handover_confirmed && !fn.owner_handover_confirmed ? (
+                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                        Waiting for the other participant&apos;s confirmation.
+                      </span>
+                    ) : null}
                     <Link
                       to={`/matches/${fn.match_id}`}
                       className="btn-secondary py-1 px-2.5 text-xs"
@@ -1018,7 +1038,7 @@ export const DashboardPage: React.FC = () => {
               <EmptyState
                 icon={Bell}
                 title="No notifications yet"
-                description="Notifications appear here when matches or verification updates occur."
+                description="Notifications appear here when new match alerts or handover updates occur."
               />
             ) : (
               notifications.slice(0, 5).map((n) => (

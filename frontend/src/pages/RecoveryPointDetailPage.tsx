@@ -352,12 +352,12 @@ export const RecoveryPointDetailPage: React.FC = () => {
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
             <p className="flex items-center gap-1.5 font-bold">
               <ShieldAlert className="h-4 w-4" />
-              Handover &amp; Verification Notice
+              Handover Notice
             </p>
             <p className="mt-1">
               Scanning this Recovery Point QR code displays public recovery desk details only. It
-              does not automatically verify item ownership or mark an item as recovered —
-              explicit confirmation from both Finder and Item Owner is required.
+              does not automatically mark an item as recovered — explicit confirmation from both
+              Finder and Item Owner is required.
             </p>
           </div>
         </div>

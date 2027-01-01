@@ -6,7 +6,6 @@ import { DashboardPage } from "../pages/DashboardPage";
 import { LostItemInboxPage } from "../pages/LostItemInboxPage";
 import { MatchDetailsPage } from "../pages/MatchDetailsPage";
 import { SearchItemsPage } from "../pages/SearchItemsPage";
-import { VerificationPage } from "../pages/VerificationPage";
 import { NotificationsPage } from "../pages/NotificationsPage";
 import { AdminDashboardPage } from "../pages/AdminDashboardPage";
 import { AuthProvider } from "../context/AuthContext";
@@ -15,7 +14,6 @@ import { authService } from "../services/authService";
 import { itemService } from "../services/itemService";
 import { matchService } from "../services/matchService";
 import { recoveryPointService } from "../services/recoveryPointService";
-import { verificationService } from "../services/verificationService";
 import { notificationService } from "../services/notificationService";
 
 vi.mock("../services/authService", () => ({
@@ -58,17 +56,6 @@ vi.mock("../services/recoveryPointService", () => ({
     respondLocationProposal: vi.fn(),
     confirmHandover: vi.fn(),
     updateSchedule: vi.fn(),
-  },
-}));
-
-vi.mock("../services/verificationService", () => ({
-  verificationService: {
-    getContext: vi.fn(),
-    setupChallengeAndStart: vi.fn(),
-    getStatus: vi.fn(),
-    startVerification: vi.fn(),
-    submitAnswers: vi.fn(),
-    recoverLockedSession: vi.fn(),
   },
 }));
 
@@ -222,224 +209,6 @@ describe("AI Matching, Verification, and Notifications Pages", () => {
     });
   });
 
-  it("auto-starts configured challenge, validates answer, and displays disclaimer", async () => {
-    const user = userEvent.setup();
-    vi.mocked(verificationService.getContext).mockResolvedValueOnce({
-      match_id: 55,
-      lost_item_id: 10,
-      found_item_id: 21,
-      is_owner: true,
-      is_finder: false,
-      has_challenge_configured: true,
-      configured_question: "What distinctive accessory is attached?",
-      verification_status: "not_started",
-      session: null,
-      disclaimer:
-        "Question-based verification reduces false claims but is not absolute proof of legal ownership.",
-    });
-
-    vi.mocked(verificationService.startVerification).mockResolvedValueOnce({
-      id: 7,
-      match_id: 55,
-      owner_id: 1,
-      session_id: "ver_abc123",
-      status: "pending",
-      questions: [
-        { question_id: "pf1", question_text: "What distinctive accessory is attached?" },
-      ],
-      attempts: 0,
-      can_retry: true,
-      expires_at: "2026-10-15T10:30:00Z",
-      disclaimer:
-        "Question-based verification reduces false claims but is not absolute proof of legal ownership.",
-      message: "Pending",
-    });
-
-    vi.mocked(verificationService.submitAnswers)
-      .mockResolvedValueOnce({
-        id: 7,
-        match_id: 55,
-        owner_id: 1,
-        session_id: "ver_abc123",
-        status: "failed",
-        questions: [
-          { question_id: "pf1", question_text: "What distinctive accessory is attached?" },
-        ],
-        attempts: 1,
-        can_retry: true,
-        expires_at: "2026-10-15T10:30:00Z",
-        disclaimer:
-          "Question-based verification reduces false claims but is not absolute proof of legal ownership.",
-        message: "The submitted answer did not match our saved verification record. Please try again.",
-      })
-      .mockResolvedValueOnce({
-        id: 7,
-        match_id: 55,
-        owner_id: 1,
-        session_id: "ver_abc123",
-        status: "verified",
-        questions: [
-          { question_id: "pf1", question_text: "What distinctive accessory is attached?" },
-        ],
-        attempts: 2,
-        can_retry: false,
-        expires_at: "2026-10-15T10:30:00Z",
-        verified_at: "2026-10-15T09:50:00Z",
-        disclaimer:
-          "Question-based verification reduces false claims but is not absolute proof of legal ownership.",
-        message: "All verification questions matched.",
-      });
-
-    render(
-      <MemoryRouter initialEntries={["/verification/55"]}>
-        <Routes>
-          <Route path="/verification/:matchId" element={<VerificationPage />} />
-        </Routes>
-      </MemoryRouter>
-    );
-
-    await waitFor(() => {
-      expect(verificationService.startVerification).toHaveBeenCalledWith(55, {});
-      expect(screen.getByLabelText(/What distinctive accessory is attached/i)).toBeInTheDocument();
-    });
-    expect(screen.queryByText(/Remaining attempts/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/not absolute legal proof of ownership/i)).toBeInTheDocument();
-
-    // Incorrect answer allows retrying without locking
-    await user.type(
-      screen.getByLabelText(/What distinctive accessory is attached/i),
-      "Blue keychain"
-    );
-    await user.click(screen.getByRole("button", { name: /^Verify$/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/did not match our saved verification record/i)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Try Again/i })).toBeInTheDocument();
-    });
-    expect(screen.queryByText(/Verification Locked/i)).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /Try Again/i }));
-    await user.type(
-      screen.getByLabelText(/What distinctive accessory is attached/i),
-      "Red keychain"
-    );
-    await user.click(screen.getByRole("button", { name: /^Verify$/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/Verification Successful/i)).toBeInTheDocument();
-    });
-  });
-
-  it("guides unconfigured owner through Set Up Private Verification with Confirm Answer and hides private questions from finder", async () => {
-    const user = userEvent.setup();
-    vi.mocked(verificationService.getContext).mockResolvedValueOnce({
-      match_id: 66,
-      lost_item_id: 12,
-      found_item_id: 13,
-      is_owner: true,
-      is_finder: false,
-      has_challenge_configured: false,
-      verification_status: "not_configured",
-      session: null,
-      disclaimer:
-        "Question-based verification reduces false claims but is not absolute proof of legal ownership.",
-    });
-
-    vi.mocked(verificationService.setupChallengeAndStart).mockResolvedValueOnce({
-      id: 12,
-      match_id: 66,
-      owner_id: 1,
-      session_id: "ver_setup_1",
-      status: "pending",
-      questions: [
-        {
-          question_id: "pf_primary",
-          question_text: "What sticker is inside the front pocket?",
-        },
-      ],
-      attempts: 0,
-      max_attempts: 3,
-      attempts_remaining: 3,
-      expires_at: "2026-12-27T16:30:00Z",
-      disclaimer:
-        "Question-based verification reduces false claims but is not absolute proof of legal ownership.",
-      message: "Pending",
-    });
-
-    render(
-      <MemoryRouter initialEntries={["/verification/66"]}>
-        <Routes>
-          <Route path="/verification/:matchId" element={<VerificationPage />} />
-        </Routes>
-      </MemoryRouter>
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(/Set Up Private Verification/i)).toBeInTheDocument();
-      expect(screen.getByText("Not Configured")).toBeInTheDocument();
-    });
-
-    await user.type(
-      screen.getByLabelText(/Private question/i),
-      "What sticker is inside the front pocket?"
-    );
-    await user.type(screen.getByLabelText(/^Private answer \*/i), "Blue Star");
-    await user.type(screen.getByLabelText(/Confirm Answer \*/i), "Wrong Confirm");
-    await user.click(screen.getByRole("button", { name: /Save and Start Verification/i }));
-
-    expect(
-      screen.getByText(/Private answer and Confirm Answer must match/i)
-    ).toBeInTheDocument();
-    expect(verificationService.setupChallengeAndStart).not.toHaveBeenCalled();
-
-    await user.clear(screen.getByLabelText(/Confirm Answer \*/i));
-    await user.type(screen.getByLabelText(/Confirm Answer \*/i), "Blue Star");
-    await user.click(screen.getByRole("button", { name: /Save and Start Verification/i }));
-
-    await waitFor(() => {
-      expect(verificationService.setupChallengeAndStart).toHaveBeenCalledWith(66, {
-        question: "What sticker is inside the front pocket?",
-        answer: "Blue Star",
-        confirm_answer: "Blue Star",
-      });
-      expect(
-        screen.getByLabelText(/What sticker is inside the front pocket\?/i)
-      ).toBeInTheDocument();
-      expect(screen.queryByDisplayValue("Blue Star")).not.toBeInTheDocument();
-    });
-
-    cleanup();
-
-    // Finder view renders neutral status only
-    vi.mocked(verificationService.getContext).mockResolvedValueOnce({
-      match_id: 66,
-      lost_item_id: 12,
-      found_item_id: 13,
-      is_owner: false,
-      is_finder: true,
-      has_challenge_configured: false,
-      verification_status: "pending",
-      finder_status_message: "Ownership verification pending.",
-      session: null,
-      disclaimer:
-        "Question-based verification reduces false claims but is not absolute proof of legal ownership.",
-    });
-
-    render(
-      <MemoryRouter initialEntries={["/verification/66"]}>
-        <Routes>
-          <Route path="/verification/:matchId" element={<VerificationPage />} />
-        </Routes>
-      </MemoryRouter>
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(/Finder Status View/i)).toBeInTheDocument();
-      expect(screen.getByText(/Ownership verification pending\./i)).toBeInTheDocument();
-      expect(screen.queryByText(/What sticker is inside/i)).not.toBeInTheDocument();
-    });
-  });
-
   it("renders notifications and marks notification read", async () => {
     const user = userEvent.setup();
     vi.mocked(notificationService.list).mockResolvedValueOnce({
@@ -483,10 +252,11 @@ describe("AI Matching, Verification, and Notifications Pages", () => {
         "href",
         "/matches/55"
       );
-      expect(screen.getByRole("link", { name: /Verify Ownership/i })).toHaveAttribute(
+      expect(screen.getByRole("link", { name: /Coordinate Handover/i })).toHaveAttribute(
         "href",
-        "/verification/55"
+        "/recovery-points?matchId=55"
       );
+      expect(screen.queryByRole("link", { name: /Verify Ownership/i })).not.toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: /Mark Read/i }));
@@ -589,6 +359,84 @@ describe("AI Matching, Verification, and Notifications Pages", () => {
     await waitFor(() => {
       expect(screen.getByText(/Match #77/i)).toBeInTheDocument();
       expect(screen.getByText(/Strong visual alignment on bottle images/i)).toBeInTheDocument();
+    });
+  });
+
+  it("displays Handover Completed status badge on DashboardPage lost and found match cards", async () => {
+    vi.mocked(itemService.listMyItems).mockResolvedValueOnce({
+      items: [],
+      meta: { page: 1, page_size: 50, total_items: 0, total_pages: 1 },
+    });
+    vi.mocked(notificationService.list).mockResolvedValueOnce({
+      items: [],
+      unread_count: 0,
+    });
+    vi.mocked(matchService.getMyMatches).mockResolvedValueOnce({
+      lost_matches: [
+        {
+          match_id: 81,
+          lost_item_id: 10,
+          found_item_id: 20,
+          overall_score: 0.88,
+          evidence_coverage: 0.8,
+          signals: { image: 0.88, semantic: 0.8, attributes: 0.9, journey: null, location_time: null },
+          missing_signals: [],
+          conflicting_attributes: [],
+          candidate_tier: "strong_candidate",
+          explanation: "Handover completed match.",
+          handover: {
+            is_synthetic_demo: false,
+            handover_status: "completed",
+            owner_agreed: true,
+            finder_agreed: true,
+            mutually_agreed: true,
+            owner_handover_confirmed: true,
+            finder_handover_confirmed: true,
+            handover_completed: true,
+          },
+          found_item_preview: {
+            id: 20,
+            item_name: "Returned Backpack",
+            category: "bag",
+            description: "Returned black backpack.",
+            has_image: false,
+          },
+          status: "suggested",
+          created_at: "2026-12-27T10:00:00Z",
+        },
+      ],
+      found_matches: [
+        {
+          match_id: 82,
+          found_item_id: 25,
+          found_item_name: "Blue Wallet",
+          lost_item_id: 12,
+          lost_item_name: "Lost Blue Wallet",
+          owner_display_name: "Rahul",
+          overall_score: 0.84,
+          status: "suggested",
+          handover_status: "completed",
+          owner_handover_confirmed: true,
+          finder_handover_confirmed: true,
+          handover_completed: true,
+          created_at: "2026-12-27T10:05:00Z",
+          message: "Matched with Lost Blue Wallet",
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <DashboardPage />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Returned Backpack")).toBeInTheDocument();
+      expect(screen.getByText(/Found Report #25/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Handover Completed/i).length).toBeGreaterThanOrEqual(2);
     });
   });
 
@@ -799,152 +647,6 @@ describe("AI Matching, Verification, and Notifications Pages", () => {
         reason: "Confirmed student ID and physical bag contents at campus helpdesk.",
       });
       expect(screen.getByText(/Recorded Manual Review Decision:/i)).toBeInTheDocument();
-    });
-
-    cleanup();
-
-    // VerificationPage renders locked session + manual approval distinctly from cryptographic verification
-    vi.mocked(verificationService.getContext).mockResolvedValueOnce({
-      match_id: 20,
-      lost_item_id: 12,
-      found_item_id: 13,
-      is_owner: true,
-      is_finder: false,
-      has_challenge_configured: false,
-      verification_status: "locked",
-      session: {
-        id: 4,
-        match_id: 20,
-        owner_id: 1,
-        session_id: "ver_c1453ab79798",
-        status: "locked",
-        questions: [],
-        attempts: 3,
-        max_attempts: 3,
-        attempts_remaining: 0,
-        expires_at: "2026-12-27T10:12:00Z",
-        disclaimer:
-          "Question-based verification reduces false claims but is not absolute proof of legal ownership.",
-        message: "Locked",
-      },
-      admin_review: {
-        id: 9,
-        verification_id: 4,
-        match_id: 20,
-        decision: "manual_approved",
-        reason: "Confirmed student ID and physical bag contents at campus helpdesk.",
-        new_match_status: "manual_approved",
-        reviewed_at: "2026-12-27T15:45:00Z",
-        is_cryptographically_verified: false,
-        disclaimer:
-          "Manual administrator review approves or rejects supervised recovery coordination only; it does not mark the match as cryptographically verified.",
-      },
-      disclaimer:
-        "Question-based verification reduces false claims but is not absolute proof of legal ownership.",
-    });
-
-    render(
-      <MemoryRouter initialEntries={["/verification/20"]}>
-        <Routes>
-          <Route path="/verification/:matchId" element={<VerificationPage />} />
-        </Routes>
-      </MemoryRouter>
-    );
-
-    await waitFor(() => {
-      expect(
-        screen.getByText(/Previous Session History Preserved/i)
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText(/Manual Administrator Review Approved \(Not Cryptographically Verified\)/i)
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText(/Confirmed student ID and physical bag contents at campus helpdesk\./i)
-      ).toBeInTheDocument();
-    });
-
-    cleanup();
-
-    // Owner on legacy locked Match #20 without admin review sees safe recovery path
-    vi.mocked(verificationService.getContext).mockResolvedValueOnce({
-      match_id: 20,
-      lost_item_id: 12,
-      found_item_id: 13,
-      is_owner: true,
-      is_finder: false,
-      has_challenge_configured: false,
-      verification_status: "locked",
-      is_legacy_locked: true,
-      can_recover_locked_session: true,
-      session: {
-        id: 4,
-        match_id: 20,
-        owner_id: 1,
-        session_id: "ver_c1453ab79798",
-        status: "locked",
-        questions: [],
-        attempts: 3,
-        can_retry: false,
-        expires_at: "2026-12-27T10:12:00Z",
-        disclaimer:
-          "Question-based verification reduces false claims but is not absolute proof of legal ownership.",
-        message: "Locked",
-      },
-      disclaimer:
-        "Question-based verification reduces false claims but is not absolute proof of legal ownership.",
-    });
-
-    vi.mocked(verificationService.recoverLockedSession).mockResolvedValueOnce({
-      id: 99,
-      match_id: 20,
-      owner_id: 1,
-      session_id: "ver_fresh999",
-      status: "pending",
-      questions: [
-        {
-          question_id: "pf_primary",
-          question_text: "What notebook colour is inside the inner sleeve?",
-        },
-      ],
-      attempts: 0,
-      can_retry: true,
-      expires_at: "2026-12-27T17:00:00Z",
-      disclaimer:
-        "Question-based verification reduces false claims but is not absolute proof of legal ownership.",
-      message: "Started fresh verification session while preserving locked session ver_c1453ab79798.",
-    });
-
-    render(
-      <MemoryRouter initialEntries={["/verification/20"]}>
-        <Routes>
-          <Route path="/verification/:matchId" element={<VerificationPage />} />
-        </Routes>
-      </MemoryRouter>
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(/Start Fresh Private Verification/i)).toBeInTheDocument();
-    });
-
-    await user.type(
-      screen.getByLabelText(/Private question/i),
-      "What notebook colour is inside the inner sleeve?"
-    );
-    await user.type(screen.getByLabelText(/^Private answer \*/i), "Yellow Cover");
-    await user.type(screen.getByLabelText(/Confirm Answer \*/i), "Yellow Cover");
-    await user.click(
-      screen.getByRole("button", { name: /Save and Start Fresh Verification/i })
-    );
-
-    await waitFor(() => {
-      expect(verificationService.recoverLockedSession).toHaveBeenCalledWith(20, {
-        question: "What notebook colour is inside the inner sleeve?",
-        answer: "Yellow Cover",
-        confirm_answer: "Yellow Cover",
-      });
-      expect(
-        screen.getByLabelText(/What notebook colour is inside the inner sleeve\?/i)
-      ).toBeInTheDocument();
     });
   });
 
@@ -1205,10 +907,8 @@ describe("AI Matching, Verification, and Notifications Pages", () => {
         "href",
         "/recovery-points?matchId=95"
       );
-      expect(screen.getByRole("link", { name: /Verification Status/i })).toHaveAttribute(
-        "href",
-        "/verification/95"
-      );
+      expect(screen.queryByRole("link", { name: /Verification Status/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /Verify Ownership/i })).not.toBeInTheDocument();
     });
   });
 

@@ -55,7 +55,7 @@ export const ChatHubPage: React.FC = () => {
           <h1 className="text-2xl font-bold text-[#141236]">Private Owner–Finder Chats</h1>
           <p className="text-sm text-slate-600">
             Communicate securely with matched participants. Conversations are isolated by match ID
-            and never expose phone numbers or private verification answers.
+            and never expose phone numbers or personal account details.
           </p>
         </div>
         <Link to="/inbox" className="btn-secondary text-xs">
